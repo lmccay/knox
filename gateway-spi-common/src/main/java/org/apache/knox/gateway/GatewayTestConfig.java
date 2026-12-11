@@ -82,6 +82,7 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
   private String keystoreType = "jks";
   private String databaseSslTruststoreType = "JKS";
 
+  private boolean cookieScopingToPathEnabled;
   private boolean isTopologyPortMappingEnabled = true;
   private ConcurrentMap<String, Integer> topologyPortMapping = new ConcurrentHashMap<>();
   private int backupVersionLimit = -1;
@@ -725,7 +726,11 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
 
   @Override
   public  boolean isCookieScopingToPathEnabled() {
-    return false;
+    return cookieScopingToPathEnabled;
+  }
+
+  public void setCookieScopingToPathEnabled(boolean cookieScopingToPathEnabled) {
+    this.cookieScopingToPathEnabled = cookieScopingToPathEnabled;
   }
 
   @Override
