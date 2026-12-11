@@ -539,6 +539,15 @@ public interface GatewayConfig {
    */
   boolean isWebsocketEnabled();
 
+  /**
+   * Returns true if the gateway's TLS connectors should offer HTTP/2 (h2) via ALPN in
+   * addition to HTTP/1.1. HTTP/2 is required for proxying gRPC services, so enabling it
+   * also enables routing of gRPC requests to the topologies that declare them.
+   * Default is false.
+   * @return true if HTTP/2 is enabled
+   */
+  boolean isHttp2Enabled();
+
 
   /**
    * Returns true if webshell feature enabled else false.

@@ -70,6 +70,7 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
   private String kerberosLoginConfig;
   private String frontendUrl;
   private boolean xForwardedEnabled = true;
+  private boolean http2Enabled;
   private String gatewayApplicationsDir;
   private String gatewayServicesDir;
   private String defaultTopologyName = "default";
@@ -621,6 +622,15 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
   @Override
   public boolean isWebsocketEnabled() {
     return DEFAULT_WEBSOCKET_FEATURE_ENABLED;
+  }
+
+  @Override
+  public boolean isHttp2Enabled() {
+    return http2Enabled;
+  }
+
+  public void setHttp2Enabled(boolean http2Enabled) {
+    this.http2Enabled = http2Enabled;
   }
 
   @Override

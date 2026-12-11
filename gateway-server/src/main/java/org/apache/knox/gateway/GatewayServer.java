@@ -37,6 +37,9 @@ import org.apache.knox.gateway.deploy.DeploymentFactory;
 import org.apache.knox.gateway.filter.CorrelationHandler;
 import org.apache.knox.gateway.filter.HSTSHandler;
 import org.apache.knox.gateway.filter.PortMappingHelperHandler;
+import org.apache.knox.gateway.grpc.GrpcConstants;
+import org.apache.knox.gateway.grpc.GrpcRouteRegistry;
+import org.apache.knox.gateway.grpc.GrpcRoutingHandler;
 import org.apache.knox.gateway.i18n.messages.MessagesFactory;
 import org.apache.knox.gateway.i18n.resources.ResourcesFactory;
 import org.apache.knox.gateway.services.GatewayServices;
@@ -59,7 +62,9 @@ import org.apache.knox.gateway.trace.TraceHandler;
 import org.apache.knox.gateway.util.Urls;
 import org.apache.knox.gateway.util.XmlUtils;
 import org.apache.knox.gateway.websockets.GatewayWebsocketHandler;
+import org.eclipse.jetty.alpn.server.ALPNServerConnectionFactory;
 import org.eclipse.jetty.http.UriCompliance;
+import org.eclipse.jetty.http2.server.HTTP2ServerConnectionFactory;
 import org.eclipse.jetty.server.ConnectionFactory;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
@@ -126,6 +131,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -162,6 +168,7 @@ public class GatewayServer {
   private TopologyService monitor;
   private TopologyListener listener;
   private Map<String, WebAppContext> deployments;
+  private GrpcRouteRegistry grpcRoutes;
   private AtomicBoolean stopped = new AtomicBoolean(false);
   private GatewayStatusService gatewayStatusService;
 
@@ -531,10 +538,26 @@ public class GatewayServer {
             (SslContextFactory.Server) ssl.buildSslContextFactory( config );
         ssl.excludeTopologyFromClientAuth(sslContextFactory, config, topologyName);
         HttpConnectionFactory httpConnectionFactory = new HttpConnectionFactory( httpsConfig );
-        SslConnectionFactory sslConnectionFactory =
-            new SslConnectionFactory( sslContextFactory, httpConnectionFactory.getProtocol() );
-        connector = new ServerConnector( server, sslConnectionFactory, httpConnectionFactory );
+        if( config.isHttp2Enabled() ) {
+          // Negotiate h2 or http/1.1 via ALPN; HTTP/1.1 remains the fallback for clients without ALPN.
+          HTTP2ServerConnectionFactory http2ConnectionFactory = new HTTP2ServerConnectionFactory( httpsConfig );
+          ALPNServerConnectionFactory alpnConnectionFactory = new ALPNServerConnectionFactory(
+              http2ConnectionFactory.getProtocol(), httpConnectionFactory.getProtocol() );
+          alpnConnectionFactory.setDefaultProtocol( httpConnectionFactory.getProtocol() );
+          SslConnectionFactory sslConnectionFactory =
+              new SslConnectionFactory( sslContextFactory, alpnConnectionFactory.getProtocol() );
+          connector = new ServerConnector( server, sslConnectionFactory, alpnConnectionFactory,
+              http2ConnectionFactory, httpConnectionFactory );
+          log.http2EnabledOnConnector( convertPortToString( connectorPort ) );
+        } else {
+          SslConnectionFactory sslConnectionFactory =
+              new SslConnectionFactory( sslContextFactory, httpConnectionFactory.getProtocol() );
+          connector = new ServerConnector( server, sslConnectionFactory, httpConnectionFactory );
+        }
       } else {
+        if( config.isHttp2Enabled() ) {
+          log.http2RequiresSsl( convertPortToString( connectorPort ) );
+        }
         connector = new ServerConnector(server, new HttpConnectionFactory(httpConfig));
       }
       connector.setHost( address.getHostName() );
@@ -558,7 +581,8 @@ public class GatewayServer {
       final GatewayServices services,
       final ContextHandlerCollection contexts,
       final Map<String, WebAppContext> deployments,
-      final Map<String, Integer> topologyPortMap) {
+      final Map<String, Integer> topologyPortMap,
+      final GrpcRouteRegistry grpcRoutes) {
 
     TraceHandler traceHandler = new TraceHandler();
     traceHandler.setHandler( contexts );
@@ -608,11 +632,20 @@ public class GatewayServer {
           });
     }
 
-    Handler rootHandler = portMappingHandler;
+    // gRPC requests carry no topology in their path (/package.Service/Method), so they are routed
+    // to the serving topology before port mapping and default topology handling see them.
+    Handler routedHandler = portMappingHandler;
+    if (config.isHttp2Enabled()) {
+      final GrpcRoutingHandler grpcRoutingHandler = new GrpcRoutingHandler(grpcRoutes, config.getGatewayPath());
+      grpcRoutingHandler.setHandler(portMappingHandler);
+      routedHandler = grpcRoutingHandler;
+    }
+
+    Handler rootHandler = routedHandler;
     if (config.isWebsocketEnabled()) {
       final GatewayWebsocketHandler websocketHandler = new GatewayWebsocketHandler(
           config, services);
-      websocketHandler.setHandler(portMappingHandler);
+      websocketHandler.setHandler(routedHandler);
       rootHandler = websocketHandler;
     }
 
@@ -701,6 +734,9 @@ public class GatewayServer {
      // A map to keep track of current deployments by cluster name.
     deployments = new ConcurrentHashMap<>();
 
+    // gRPC routes are registered as topologies activate, which happens before the handlers are built.
+    grpcRoutes = new GrpcRouteRegistry(getDedicatedTopologyPorts(config));
+
     // Create Jetty.
     createJetty();
 
@@ -744,7 +780,7 @@ public class GatewayServer {
     // log WARN message and continue
     checkMappedTopologiesExist(topologyPortMap, deployedTopologyList);
 
-    final Handler handlers = createHandlers( config, services, contexts, deployments, topologyPortMap);
+    final Handler handlers = createHandlers( config, services, contexts, deployments, topologyPortMap, grpcRoutes);
 
      // Check whether a topology wants dedicated port,
      // if yes then we create a connector that listens on the provided port.
@@ -1071,12 +1107,47 @@ public class GatewayServer {
           throw newContext.getUnavailableException();
         }
       }
+
+      registerGrpcRoutes( topology, warDir );
       return null;
     } catch( Throwable e ) {
       auditor.audit( Action.DEPLOY, topology.getName(), ResourceType.TOPOLOGY, ActionOutcome.FAILURE );
       log.failedToDeployTopology( topology.getName(), e );
       return e;
     }
+  }
+
+  /* Loads the route table DeploymentFactory wrote into the archive, if any. Reading it here rather
+   * than at deployment time keeps routes intact across restarts that reuse existing deployments. */
+  private void registerGrpcRoutes( Topology topology, File warDir ) {
+    final File routesFile = new File( new File( warDir, "WEB-INF" ), GrpcConstants.ROUTES_FILE_NAME );
+    if( grpcRoutes == null || !routesFile.isFile() ) {
+      return;
+    }
+    final Properties routes = new Properties();
+    try( InputStream in = Files.newInputStream( routesFile.toPath() ) ) {
+      routes.load( in );
+    } catch( IOException e ) {
+      log.grpcRoutesLoadFailed( topology.getName(), routesFile.getAbsolutePath(), e );
+      return;
+    }
+    final Map<String, String> serviceNameToPrefix = new TreeMap<>();
+    routes.stringPropertyNames().forEach( name -> serviceNameToPrefix.put( name, routes.getProperty( name ) ) );
+    grpcRoutes.register( topology.getName(), serviceNameToPrefix );
+    log.grpcRoutesRegistered( topology.getName(), serviceNameToPrefix.toString() );
+  }
+
+  /* Topologies bound to their own connector, i.e. port mapped to a port other than the gateway port. */
+  private static Map<String, Integer> getDedicatedTopologyPorts( GatewayConfig config ) {
+    final Map<String, Integer> dedicated = new HashMap<>();
+    if( config.isGatewayPortMappingEnabled() ) {
+      config.getGatewayPortMappings().forEach( ( topology, port ) -> {
+        if( port != config.getGatewayPort() ) {
+          dedicated.put( topology, port );
+        }
+      } );
+    }
+    return dedicated;
   }
 
   private void processApplicationPathAliases(File warDir, Topology topology) {
@@ -1116,6 +1187,10 @@ public class GatewayServer {
     log.deactivatingTopology( topology.getName() );
 
     addInactiveTopology(topology.getName());
+
+    if( grpcRoutes != null && grpcRoutes.unregister( topology.getName() ) ) {
+      log.grpcRoutesUnregistered( topology.getName() );
+    }
 
     String topoName = topology.getName();
     String topoPath = "/" + Urls.trimLeadingAndTrailingSlashJoin( config.getGatewayPath(), topoName );

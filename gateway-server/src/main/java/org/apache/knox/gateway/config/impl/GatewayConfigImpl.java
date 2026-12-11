@@ -161,6 +161,7 @@ public class GatewayConfigImpl extends Configuration implements GatewayConfig {
 
   /* @since 0.10 Websocket config variables */
   public static final String WEBSOCKET_FEATURE_ENABLED = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.feature.enabled";
+  public static final String HTTP2_ENABLED = GATEWAY_CONFIG_FILE_PREFIX + ".http2.enabled";
   public static final String WEBSOCKET_MAX_TEXT_MESSAGE_SIZE = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.max.text.size";
   public static final String WEBSOCKET_MAX_BINARY_MESSAGE_SIZE = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.max.binary.size";
   public static final String WEBSOCKET_MAX_TEXT_MESSAGE_BUFFER_SIZE = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.max.text.buffer.size";
@@ -224,6 +225,7 @@ public class GatewayConfigImpl extends Configuration implements GatewayConfig {
 
   /* Websocket defaults */
   public static final boolean DEFAULT_WEBSOCKET_FEATURE_ENABLED = false;
+  public static final boolean DEFAULT_HTTP2_ENABLED = false;
   public static final int DEFAULT_WEBSOCKET_MAX_TEXT_MESSAGE_SIZE = Integer.MAX_VALUE;
   public static final int DEFAULT_WEBSOCKET_MAX_BINARY_MESSAGE_SIZE = Integer.MAX_VALUE;
   public static final int DEFAULT_WEBSOCKET_MAX_TEXT_MESSAGE_BUFFER_SIZE = 32768;
@@ -1110,6 +1112,11 @@ public class GatewayConfigImpl extends Configuration implements GatewayConfig {
   @Override
   public boolean isWebsocketEnabled() {
     return getBoolean(WEBSOCKET_FEATURE_ENABLED, DEFAULT_WEBSOCKET_FEATURE_ENABLED);
+  }
+
+  @Override
+  public boolean isHttp2Enabled() {
+    return getBoolean(HTTP2_ENABLED, DEFAULT_HTTP2_ENABLED);
   }
 
   @Override

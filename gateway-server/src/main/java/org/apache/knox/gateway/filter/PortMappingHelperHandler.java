@@ -17,11 +17,11 @@
 package org.apache.knox.gateway.filter;
 
 import static org.apache.knox.gateway.filter.AbstractGatewayFilter.DEFAULT_TOPOLOGY_FORWARD_ATTRIBUTE_NAME;
+import static org.apache.knox.gateway.filter.RequestPathRewriter.rewritePath;
 
 import org.apache.knox.gateway.GatewayMessages;
 import org.apache.knox.gateway.config.GatewayConfig;
 import org.apache.knox.gateway.i18n.messages.MessagesFactory;
-import org.eclipse.jetty.http.HttpURI;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Response;
@@ -138,22 +138,5 @@ public class PortMappingHelperHandler extends Handler.Wrapper {
     Request rewritten = rewritePath(request, newPath);
     rewritten.setAttribute(DEFAULT_TOPOLOGY_FORWARD_ATTRIBUTE_NAME, "true");
     return super.handle(rewritten, response, callback);
-  }
-
-  /**
-   * Wraps the given request so that its {@link HttpURI} reports the supplied
-   * path instead of the original one. All other URI components (scheme,
-   * authority, query, fragment) are preserved.
-   */
-  private static Request rewritePath(final Request request, final String newPath) {
-    final HttpURI original = request.getHttpURI();
-    final HttpURI rewritten = HttpURI.build(original).path(newPath).asImmutable();
-
-    return new Request.Wrapper(request) {
-      @Override
-      public HttpURI getHttpURI() {
-        return rewritten;
-      }
-    };
   }
 }

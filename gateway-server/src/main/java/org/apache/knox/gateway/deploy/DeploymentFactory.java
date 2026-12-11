@@ -23,6 +23,7 @@ import org.apache.knox.gateway.config.GatewayConfig;
 import org.apache.knox.gateway.deploy.impl.ApplicationDeploymentContributor;
 import org.apache.knox.gateway.descriptor.GatewayDescriptor;
 import org.apache.knox.gateway.descriptor.GatewayDescriptorFactory;
+import org.apache.knox.gateway.grpc.GrpcConstants;
 import org.apache.knox.gateway.i18n.messages.MessagesFactory;
 import org.apache.knox.gateway.services.ServiceType;
 import org.apache.knox.gateway.services.GatewayServices;
@@ -62,6 +63,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
@@ -199,7 +201,26 @@ public abstract class DeploymentFactory {
     initialize(context, providers, services, null, config);
     contribute( context, providers, services, null );
     finish( context, providers, services, null );
+    addGrpcRoutes( context );
     return context.getWebArchive();
+  }
+
+  /* Writes the topology's gRPC route table into WEB-INF so it is available on every activation,
+   * including restarts that reuse an existing deployment without running this factory. */
+  private static void addGrpcRoutes( DeploymentContext context ) {
+    final Map<String, String> routes = GrpcDeploymentSupport.resolveRoutes( context.getTopology() );
+    if( routes.isEmpty() ) {
+      return;
+    }
+    final Properties properties = new Properties();
+    properties.putAll( routes );
+    final StringWriter writer = new StringWriter();
+    try {
+      properties.store( writer, "gRPC service name to Knox route prefix" );
+    } catch( IOException e ) {
+      throw new DeploymentException( "Failed to write gRPC routes.", e );
+    }
+    context.getWebArchive().addAsWebInfResource( new StringAsset( writer.toString() ), GrpcConstants.ROUTES_FILE_NAME );
   }
 
   public static WebArchive createApplicationDeployment(
@@ -385,6 +406,11 @@ public abstract class DeploymentFactory {
     }
 
     boolean asyncSupported = gatewayConfig.isAsyncSupported() || gatewayConfig.isTopologyAsyncSupported(topoName);
+    // gRPC proxying runs on servlet async I/O, so topologies with gRPC services always need it.
+    if( !asyncSupported && applications == null && GrpcDeploymentSupport.hasGrpcServices( context.getTopology() ) ) {
+      log.grpcForcesAsyncSupport( topoName );
+      asyncSupported = true;
+    }
     if( applications == null ) {
       String servletName = topoName + SERVLET_NAME_SUFFIX;
       wad.createServlet().asyncSupported(asyncSupported).servletName(servletName).servletClass(GatewayServlet.class.getName());

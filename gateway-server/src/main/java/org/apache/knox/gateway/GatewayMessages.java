@@ -867,4 +867,31 @@ public interface GatewayMessages {
 
   @Message(level = MessageLevel.WARN, text = "Failed to delete temporary topology file {0}: {1}")
   void failedToDeleteTopologyTempFile(String path, @StackTrace(level = MessageLevel.DEBUG) Exception e);
+
+  @Message(level = MessageLevel.INFO, text = "Enabling async support for topology {0} because it contains gRPC services")
+  void grpcForcesAsyncSupport(String topologyName);
+
+  @Message(level = MessageLevel.INFO, text = "HTTP/2 (h2 via ALPN) enabled on connector for port {0}")
+  void http2EnabledOnConnector(String port);
+
+  @Message(level = MessageLevel.WARN, text = "HTTP/2 is enabled but SSL is disabled; h2 is only offered over TLS, so connector on port {0} remains HTTP/1.1 only")
+  void http2RequiresSsl(String port);
+
+  @Message(level = MessageLevel.INFO, text = "Registered gRPC routes for topology {0}: {1}")
+  void grpcRoutesRegistered(String topologyName, String routes);
+
+  @Message(level = MessageLevel.INFO, text = "Unregistered gRPC routes for topology {0}")
+  void grpcRoutesUnregistered(String topologyName);
+
+  @Message(level = MessageLevel.ERROR, text = "Failed to load gRPC routes for topology {0} from {1}: {2}")
+  void grpcRoutesLoadFailed(String topologyName, String path, @StackTrace(level = MessageLevel.DEBUG) Exception e);
+
+  @Message(level = MessageLevel.DEBUG, text = "Routing gRPC request {0} to {1}")
+  void grpcRouteRewrite(String originalPath, String newPath);
+
+  @Message(level = MessageLevel.DEBUG, text = "No gRPC route for service {0} on port {1}")
+  void grpcRouteNotFound(String serviceName, int port);
+
+  @Message(level = MessageLevel.DEBUG, text = "gRPC service {0} is served by several topologies {1}; a topology qualifier is required")
+  void grpcRouteAmbiguous(String serviceName, String topologies);
 }

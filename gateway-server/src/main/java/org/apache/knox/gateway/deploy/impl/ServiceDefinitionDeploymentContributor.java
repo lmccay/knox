@@ -82,6 +82,10 @@ public class ServiceDefinitionDeploymentContributor extends ServiceDeploymentCon
     this.serviceRules = serviceRules;
   }
 
+  public ServiceDefinition getServiceDefinition() {
+    return serviceDefinition;
+  }
+
   @Override
   public String getRole() {
     return serviceDefinition.getRole();
