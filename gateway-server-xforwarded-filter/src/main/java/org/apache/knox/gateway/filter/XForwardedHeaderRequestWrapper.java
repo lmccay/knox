@@ -146,7 +146,19 @@ public class XForwardedHeaderRequestWrapper extends GatewayRequestWrapper {
     if( value == null ) {
       value = request.getHeader( "Host" );
     }
+    if( value == null ) {
+      // HTTP/2 requests carry the authority in the :authority pseudo-header rather than a Host
+      // header; the servlet container exposes it through the server name and port.
+      value = getAuthority( request );
+    }
     return value;
+  }
+
+  private static String getAuthority( HttpServletRequest request ) {
+    final String host = request.getServerName();
+    final int port = request.getServerPort();
+    final int defaultPort = request.isSecure() ? 443 : 80;
+    return port <= 0 || port == defaultPort ? host : host + ":" + port;
   }
 
   private static String getForwardedServer( HttpServletRequest request ) {

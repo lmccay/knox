@@ -79,6 +79,40 @@ public class XForwardedHeaderRequestWrapperTest {
     assertThat(wrapper.getHeader("X-Forwarded-Context"), is("/gateway/default"));
   }
 
+  /* HTTP/2 requests have no Host header; the authority comes from :authority via the server name and port. */
+  @Test
+  public void testMissingHostHeaderUsesServerNameAndPort() {
+    HttpServletRequest request = EasyMock.createNiceMock(HttpServletRequest.class);
+    EasyMock.expect(request.getRemoteAddr()).andReturn("127.0.0.1").anyTimes();
+    EasyMock.expect(request.isSecure()).andReturn(true).anyTimes();
+    EasyMock.expect(request.getServerName()).andReturn("knox.example.com").anyTimes();
+    EasyMock.expect(request.getServerPort()).andReturn(8443).anyTimes();
+    EasyMock.expect(request.getContextPath()).andReturn("/gateway/default").anyTimes();
+    EasyMock.replay(request);
+
+    XForwardedHeaderRequestWrapper wrapper = new XForwardedHeaderRequestWrapper(request);
+
+    assertThat(wrapper.getHeader("X-Forwarded-Host"), is("knox.example.com:8443"));
+    assertThat(wrapper.getHeader("X-Forwarded-Port"), is("8443"));
+    assertThat(wrapper.getHeader("X-Forwarded-Proto"), is("https"));
+  }
+
+  @Test
+  public void testMissingHostHeaderOnDefaultPortOmitsPort() {
+    HttpServletRequest request = EasyMock.createNiceMock(HttpServletRequest.class);
+    EasyMock.expect(request.getRemoteAddr()).andReturn("127.0.0.1").anyTimes();
+    EasyMock.expect(request.isSecure()).andReturn(true).anyTimes();
+    EasyMock.expect(request.getServerName()).andReturn("knox.example.com").anyTimes();
+    EasyMock.expect(request.getServerPort()).andReturn(443).anyTimes();
+    EasyMock.expect(request.getContextPath()).andReturn("/gateway/default").anyTimes();
+    EasyMock.replay(request);
+
+    XForwardedHeaderRequestWrapper wrapper = new XForwardedHeaderRequestWrapper(request);
+
+    assertThat(wrapper.getHeader("X-Forwarded-Host"), is("knox.example.com"));
+    assertThat(wrapper.getHeader("X-Forwarded-Port"), is("443"));
+  }
+
   @Test
   public void testExistingForwardedHeadersArePreserved() {
     HttpServletRequest request = EasyMock.createNiceMock(HttpServletRequest.class);
