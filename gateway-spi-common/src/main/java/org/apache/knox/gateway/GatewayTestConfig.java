@@ -83,6 +83,7 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
   private String databaseSslTruststoreType = "JKS";
 
   private boolean cookieScopingToPathEnabled;
+  private long gatewayIdleTimeout;
   private boolean isTopologyPortMappingEnabled = true;
   private ConcurrentMap<String, Integer> topologyPortMapping = new ConcurrentHashMap<>();
   private int backupVersionLimit = -1;
@@ -217,7 +218,11 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
 
   @Override
   public long getGatewayIdleTimeout() {
-    return 0L;
+    return gatewayIdleTimeout;
+  }
+
+  public void setGatewayIdleTimeout(long gatewayIdleTimeout) {
+    this.gatewayIdleTimeout = gatewayIdleTimeout;
   }
 
   @Override

@@ -64,12 +64,15 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -84,8 +87,8 @@ import static org.junit.Assert.fail;
  * topologies and calls {@link #startGateway()}.
  * <p>
  * Every backend service {@code name} offers {@code Unary} (echoes the request with the identity
- * and authorization the backend received), {@code Bidi} (echoes each message as it arrives) and
- * {@code Fail} (returns {@code NOT_FOUND}).
+ * and authorization the backend received), {@code Bidi} (echoes each message as it arrives),
+ * {@code Quiet} (server streaming with a silent gap) and {@code Fail} (returns {@code NOT_FOUND}).
  */
 final class GrpcGatewayTestSupport implements AutoCloseable {
 
@@ -101,6 +104,11 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
   static final String BACKEND_COOKIE = "grpctest=1; Path=/";
   private static final Context.Key<Metadata> HEADERS = Context.key("backend-request-headers");
   private static final MethodDescriptor.Marshaller<String> STRING = new StringMarshaller();
+  private static final ScheduledExecutorService SCHEDULER = Executors.newSingleThreadScheduledExecutor(runnable -> {
+    final Thread thread = new Thread(runnable, "grpc-test-backend-scheduler");
+    thread.setDaemon(true);
+    return thread;
+  });
 
   private final GatewayTestDriver driver = new GatewayTestDriver();
   private final List<ManagedChannel> channels = new ArrayList<>();
@@ -190,6 +198,19 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
   }
 
   /* ---------------------------------------------------------------- client calls */
+
+  /**
+   * Calls {@code Quiet}: the backend sends "first", stays silent for {@code quietMillis}, then sends
+   * "second" and completes. Returns the messages received, or throws the call's failure.
+   */
+  static List<String> quietServerStream(Channel target, String service, long quietMillis) {
+    final List<String> received = new ArrayList<>();
+    final Iterator<String> responses = ClientCalls.blockingServerStreamingCall(target,
+        method(service, "Quiet", MethodDescriptor.MethodType.SERVER_STREAMING), callOptions(),
+        Long.toString(quietMillis));
+    responses.forEachRemaining(received::add);
+    return received;
+  }
 
   static String unary(Channel target, String service, String request) {
     return unary(target, service, "Unary", request);
@@ -361,7 +382,7 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
     return CallOptions.DEFAULT.withDeadlineAfter(TIMEOUT_SECONDS, TimeUnit.SECONDS);
   }
 
-  private static MethodDescriptor<String, String> method(String service, String name, MethodDescriptor.MethodType type) {
+  static MethodDescriptor<String, String> method(String service, String name, MethodDescriptor.MethodType type) {
     return MethodDescriptor.<String, String>newBuilder()
         .setType(type)
         .setFullMethodName(MethodDescriptor.generateFullMethodName(service, name))
@@ -395,6 +416,14 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
               public void onCompleted() {
                 responses.onCompleted();
               }
+            }))
+        .addMethod(method(service, "Quiet", MethodDescriptor.MethodType.SERVER_STREAMING),
+            ServerCalls.asyncServerStreamingCall((request, responses) -> {
+              responses.onNext("first");
+              SCHEDULER.schedule(() -> {
+                responses.onNext("second");
+                responses.onCompleted();
+              }, Long.parseLong(request), TimeUnit.MILLISECONDS);
             }))
         .addMethod(method(service, "Fail", MethodDescriptor.MethodType.UNARY),
             ServerCalls.asyncUnaryCall((request, responses) ->
