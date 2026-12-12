@@ -40,7 +40,6 @@ import static org.apache.knox.gateway.GrpcGatewayTestSupport.basic;
 import static org.apache.knox.gateway.GrpcGatewayTestSupport.csrf;
 import static org.apache.knox.gateway.GrpcGatewayTestSupport.expectFailure;
 import static org.apache.knox.gateway.GrpcGatewayTestSupport.findFreePort;
-import static org.apache.knox.gateway.GrpcGatewayTestSupport.grpcJwtService;
 import static org.apache.knox.gateway.GrpcGatewayTestSupport.grpcService;
 import static org.apache.knox.gateway.GrpcGatewayTestSupport.http1Get;
 import static org.apache.knox.gateway.GrpcGatewayTestSupport.jwt;
@@ -62,8 +61,7 @@ import static org.junit.Assert.assertNotEquals;
  *   <li>M1 {@code m1}: Anonymous authentication + Default identity assertion</li>
  *   <li>M3 {@code m3}: Shiro (LDAP) Basic authentication + Default identity assertion</li>
  *   <li>M4 {@code m4}: M3 + AclsAuthz</li>
- *   <li>M5 {@code m5}: JWT federation (bearer token) + Default identity assertion, on the GRPCJWTTEST
- *       definition (federation policy instead of authentication)</li>
+ *   <li>M5 {@code m5}: JWT federation (bearer token) + Default identity assertion</li>
  *   <li>M8 {@code m8}: Anonymous + webappsec CSRF (expected to fail)</li>
  *   <li>M13 {@code m13u}: Anonymous, backend unreachable (baseline)</li>
  *   <li>{@code defaults}: gRPC service names taken from the service definition</li>
@@ -85,7 +83,7 @@ public class GatewayGrpcSkeletonFuncTest {
     support.writeTopology("m1", anonymous(), grpcService(backendUrl, "m1.Echo"));
     support.writeTopology("m3", shiro(ldapUrl), grpcService(backendUrl, "m3.Echo"));
     support.writeTopology("m4", shiro(ldapUrl) + acls("hdfs;*;*"), grpcService(backendUrl, "m4.Echo"));
-    support.writeTopology("m5", jwt(), grpcJwtService(backendUrl, "m5.Echo"));
+    support.writeTopology("m5", jwt(), grpcService(backendUrl, "m5.Echo"));
     support.writeTopology("m8", anonymous() + csrf(), grpcService(backendUrl, "m8.Echo"));
     support.writeTopology("m13u", anonymous(), grpcService("grpc://localhost:" + findFreePort(), "m13u.Echo"));
     support.writeTopology("defaults", anonymous(), grpcService(backendUrl, null));

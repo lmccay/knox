@@ -15,10 +15,13 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 -->
-<!-- Test-only gRPC service definition. The policies exclude rewrite, which buffers bodies. -->
+<!-- Test-only gRPC service definition. The policies exclude rewrite, which buffers bodies, and list
+     both federation and authentication so the service gets the topology's provider in either kind
+     of topology. -->
 <service role="GRPCTEST" name="grpctest" version="1.0.0">
     <policies>
         <policy role="webappsec"/>
+        <policy role="federation"/>
         <policy role="authentication"/>
         <policy role="identity-assertion"/>
         <policy role="authorization"/>

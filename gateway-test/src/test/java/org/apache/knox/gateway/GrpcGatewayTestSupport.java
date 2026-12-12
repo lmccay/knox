@@ -308,20 +308,11 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
 
   /* ---------------------------------------------------------------- topology fragments */
 
-  /** A GRPCTEST service (authentication policy); {@code grpcServices} null uses the definition's names. */
+  /** A GRPCTEST service; {@code grpcServices} null uses the definition's names. */
   static String grpcService(String url, String grpcServices) {
-    return grpcService("GRPCTEST", url, grpcServices);
-  }
-
-  /** A GRPCJWTTEST service, whose definition uses the federation policy instead of authentication. */
-  static String grpcJwtService(String url, String grpcServices) {
-    return grpcService("GRPCJWTTEST", url, grpcServices);
-  }
-
-  private static String grpcService(String role, String url, String grpcServices) {
     final String param = grpcServices == null ? ""
         : "<param><name>grpc.services</name><value>" + grpcServices + "</value></param>";
-    return "<service><role>" + role + "</role><url>" + url + "</url>" + param + "</service>";
+    return "<service><role>GRPCTEST</role><url>" + url + "</url>" + param + "</service>";
   }
 
   static String anonymous() {
@@ -415,13 +406,11 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
   private void setupServiceDefinitions(File gatewayDir) throws IOException {
     final File servicesDir = new File(gatewayDir, "services");
     FileUtils.copyDirectory(new File(config.getGatewayServicesDir()), servicesDir);
-    for (String definition : new String[] {"grpctest", "grpcjwttest"}) {
-      final File definitionDir = new File(servicesDir, definition + "/1.0.0");
-      assertTrue(definitionDir.mkdirs());
-      try (InputStream in = GrpcGatewayTestSupport.class.getResourceAsStream(
-          "GatewayGrpcSkeletonFuncTest/" + definition + "-service.xml")) {
-        FileUtils.copyInputStreamToFile(in, new File(definitionDir, "service.xml"));
-      }
+    final File definitionDir = new File(servicesDir, "grpctest/1.0.0");
+    assertTrue(definitionDir.mkdirs());
+    try (InputStream in = GrpcGatewayTestSupport.class.getResourceAsStream(
+        "GatewayGrpcSkeletonFuncTest/grpctest-service.xml")) {
+      FileUtils.copyInputStreamToFile(in, new File(definitionDir, "service.xml"));
     }
     config.setGatewayServicesDir(servicesDir.getAbsolutePath());
   }
