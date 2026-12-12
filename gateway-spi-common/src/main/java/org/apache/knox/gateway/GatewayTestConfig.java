@@ -84,6 +84,9 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
 
   private boolean cookieScopingToPathEnabled;
   private long gatewayIdleTimeout;
+  private boolean http2CleartextEnabled;
+  private long http2StreamIdleTimeout;
+  private int http2MaxConcurrentStreams;
   private boolean isTopologyPortMappingEnabled = true;
   private ConcurrentMap<String, Integer> topologyPortMapping = new ConcurrentHashMap<>();
   private int backupVersionLimit = -1;
@@ -637,6 +640,33 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
 
   public void setHttp2Enabled(boolean http2Enabled) {
     this.http2Enabled = http2Enabled;
+  }
+
+  @Override
+  public boolean isHttp2CleartextEnabled() {
+    return http2CleartextEnabled;
+  }
+
+  public void setHttp2CleartextEnabled(boolean http2CleartextEnabled) {
+    this.http2CleartextEnabled = http2CleartextEnabled;
+  }
+
+  @Override
+  public long getHttp2StreamIdleTimeout() {
+    return http2StreamIdleTimeout;
+  }
+
+  public void setHttp2StreamIdleTimeout(long http2StreamIdleTimeout) {
+    this.http2StreamIdleTimeout = http2StreamIdleTimeout;
+  }
+
+  @Override
+  public int getHttp2MaxConcurrentStreams() {
+    return http2MaxConcurrentStreams;
+  }
+
+  public void setHttp2MaxConcurrentStreams(int http2MaxConcurrentStreams) {
+    this.http2MaxConcurrentStreams = http2MaxConcurrentStreams;
   }
 
   @Override

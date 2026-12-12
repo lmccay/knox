@@ -64,6 +64,9 @@ import org.apache.knox.gateway.util.XmlUtils;
 import org.apache.knox.gateway.websockets.GatewayWebsocketHandler;
 import org.eclipse.jetty.alpn.server.ALPNServerConnectionFactory;
 import org.eclipse.jetty.http.UriCompliance;
+import org.eclipse.jetty.http2.HTTP2Cipher;
+import org.eclipse.jetty.http2.server.AbstractHTTP2ServerConnectionFactory;
+import org.eclipse.jetty.http2.server.HTTP2CServerConnectionFactory;
 import org.eclipse.jetty.http2.server.HTTP2ServerConnectionFactory;
 import org.eclipse.jetty.server.ConnectionFactory;
 import org.eclipse.jetty.server.Connector;
@@ -121,9 +124,11 @@ import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -446,15 +451,22 @@ public class GatewayServer {
       for (Connector connector : connectors) {
         NetworkConnector networkConnector = (NetworkConnector) connector;
         if (networkConnector != null) {
+          // HTTP/1.1, h2 and h2c factories on a connector share one HttpConfiguration; configure each
+          // distinct configuration once so they all behave alike.
+          final Set<HttpConfiguration> configured = Collections.newSetFromMap(new IdentityHashMap<>());
           for (ConnectionFactory x : networkConnector.getConnectionFactories()) {
-            if (x instanceof HttpConnectionFactory) {
-              ((HttpConnectionFactory) x).getHttpConfiguration().setSendServerVersion(config.isGatewayServerHeaderEnabled());
-              if (config.isGatewayServerIncomingXForwardedSupportEnabled()) {
+            if (x instanceof HttpConfiguration.ConnectionFactory) {
+              final HttpConfiguration httpConfiguration = ((HttpConfiguration.ConnectionFactory) x).getHttpConfiguration();
+              if (configured.add(httpConfiguration)) {
+                httpConfiguration.setSendServerVersion(config.isGatewayServerHeaderEnabled());
+                if (config.isGatewayServerIncomingXForwardedSupportEnabled()) {
                   // Add support for X-Forwarded headers
-                  ((HttpConnectionFactory) x).getHttpConfiguration().addCustomizer(new org.eclipse.jetty.server.ForwardedRequestCustomizer());
+                  httpConfiguration.addCustomizer(new org.eclipse.jetty.server.ForwardedRequestCustomizer());
+                }
               }
             }
           }
+          checkHttp2CipherSuites(networkConnector);
           if (networkConnector.getName() == null) {
             log.startedGateway(convertPortToString(networkConnector.getLocalPort()));
           } else {
@@ -541,6 +553,9 @@ public class GatewayServer {
         if( config.isHttp2Enabled() ) {
           // Negotiate h2 or http/1.1 via ALPN; HTTP/1.1 remains the fallback for clients without ALPN.
           HTTP2ServerConnectionFactory http2ConnectionFactory = new HTTP2ServerConnectionFactory( httpsConfig );
+          configureHttp2( http2ConnectionFactory, config );
+          // Prefer cipher suites HTTP/2 allows (RFC 7540 9.2); see checkHttp2CipherSuites.
+          sslContextFactory.setCipherComparator( HTTP2Cipher.COMPARATOR );
           ALPNServerConnectionFactory alpnConnectionFactory = new ALPNServerConnectionFactory(
               http2ConnectionFactory.getProtocol(), httpConnectionFactory.getProtocol() );
           alpnConnectionFactory.setDefaultProtocol( httpConnectionFactory.getProtocol() );
@@ -555,10 +570,19 @@ public class GatewayServer {
           connector = new ServerConnector( server, sslConnectionFactory, httpConnectionFactory );
         }
       } else {
-        if( config.isHttp2Enabled() ) {
-          log.http2RequiresSsl( convertPortToString( connectorPort ) );
+        final HttpConnectionFactory httpConnectionFactory = new HttpConnectionFactory( httpConfig );
+        if( config.isHttp2Enabled() && config.isHttp2CleartextEnabled() ) {
+          // h2c: prior knowledge (as gRPC plaintext clients use) and HTTP/1.1 Upgrade.
+          final HTTP2CServerConnectionFactory h2cConnectionFactory = new HTTP2CServerConnectionFactory( httpConfig );
+          configureHttp2( h2cConnectionFactory, config );
+          connector = new ServerConnector( server, httpConnectionFactory, h2cConnectionFactory );
+          log.http2CleartextEnabledOnConnector( convertPortToString( connectorPort ) );
+        } else {
+          if( config.isHttp2Enabled() ) {
+            log.http2RequiresSsl( convertPortToString( connectorPort ) );
+          }
+          connector = new ServerConnector( server, httpConnectionFactory );
         }
-        connector = new ServerConnector(server, new HttpConnectionFactory(httpConfig));
       }
       connector.setHost( address.getHostName() );
       connector.setPort( connectorPort );
@@ -574,6 +598,34 @@ public class GatewayServer {
       connectors.add(connector);
     }
     return connectors;
+  }
+
+  /* Applies the gateway-site HTTP/2 settings shared by the h2 and h2c connection factories. */
+  private static void configureHttp2( final AbstractHTTP2ServerConnectionFactory http2, final GatewayConfig config ) {
+    // Zero or less leaves Jetty's default: the connector (endpoint) idle timeout.
+    final long streamIdleTimeout = config.getHttp2StreamIdleTimeout();
+    if( streamIdleTimeout > 0L ) {
+      http2.setStreamIdleTimeout( streamIdleTimeout );
+    }
+    final int maxConcurrentStreams = config.getHttp2MaxConcurrentStreams();
+    if( maxConcurrentStreams > 0 ) {
+      http2.setMaxConcurrentStreams( maxConcurrentStreams );
+    }
+  }
+
+  /*
+   * HTTP/2 clients refuse cipher suites on the RFC 7540 9.2 block list (INADEQUATE_SECURITY).
+   * Warn when a TLS connector offers h2 but a custom include/exclude list leaves no allowed suite.
+   */
+  private static void checkHttp2CipherSuites( final NetworkConnector connector ) {
+    final SslConnectionFactory ssl = connector.getConnectionFactory( SslConnectionFactory.class );
+    if( ssl == null || connector.getConnectionFactory( HTTP2ServerConnectionFactory.class ) == null ) {
+      return;
+    }
+    final String[] selected = ssl.getSslContextFactory().getSelectedCipherSuites();
+    if( selected != null && Arrays.stream( selected ).allMatch( HTTP2Cipher::isBlackListCipher ) ) {
+      log.http2NoAllowedCipherSuites( convertPortToString( connector.getLocalPort() ) );
+    }
   }
 
   private static Handler createHandlers(

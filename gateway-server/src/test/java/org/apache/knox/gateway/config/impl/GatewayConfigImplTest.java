@@ -379,6 +379,24 @@ public class GatewayConfigImplTest {
   }
 
   @Test( timeout = TestUtils.SHORT_TIMEOUT )
+  public void testHttp2Settings() {
+    GatewayConfigImpl config = new GatewayConfigImpl();
+    assertThat( config.isHttp2Enabled(), is(false) );
+    assertThat( config.isHttp2CleartextEnabled(), is(false) );
+    assertThat( config.getHttp2StreamIdleTimeout(), is(0L) );
+    assertThat( config.getHttp2MaxConcurrentStreams(), is(0) );
+
+    config.set( GatewayConfigImpl.HTTP2_ENABLED, "true" );
+    config.set( GatewayConfigImpl.HTTP2_CLEARTEXT_ENABLED, "true" );
+    config.set( GatewayConfigImpl.HTTP2_STREAM_IDLE_TIMEOUT, "3600000" );
+    config.set( GatewayConfigImpl.HTTP2_MAX_CONCURRENT_STREAMS, "256" );
+    assertThat( config.isHttp2Enabled(), is(true) );
+    assertThat( config.isHttp2CleartextEnabled(), is(true) );
+    assertThat( config.getHttp2StreamIdleTimeout(), is(3600000L) );
+    assertThat( config.getHttp2MaxConcurrentStreams(), is(256) );
+  }
+
+  @Test( timeout = TestUtils.SHORT_TIMEOUT )
   public void testGatewayIdleTimeout() {
     GatewayConfigImpl config = new GatewayConfigImpl();
     long idleTimeout;

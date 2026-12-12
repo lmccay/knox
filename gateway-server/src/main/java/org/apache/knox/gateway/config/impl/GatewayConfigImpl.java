@@ -162,6 +162,9 @@ public class GatewayConfigImpl extends Configuration implements GatewayConfig {
   /* @since 0.10 Websocket config variables */
   public static final String WEBSOCKET_FEATURE_ENABLED = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.feature.enabled";
   public static final String HTTP2_ENABLED = GATEWAY_CONFIG_FILE_PREFIX + ".http2.enabled";
+  public static final String HTTP2_CLEARTEXT_ENABLED = GATEWAY_CONFIG_FILE_PREFIX + ".http2.cleartext.enabled";
+  public static final String HTTP2_STREAM_IDLE_TIMEOUT = GATEWAY_CONFIG_FILE_PREFIX + ".http2.stream.idle.timeout";
+  public static final String HTTP2_MAX_CONCURRENT_STREAMS = GATEWAY_CONFIG_FILE_PREFIX + ".http2.max.concurrent.streams";
   public static final String WEBSOCKET_MAX_TEXT_MESSAGE_SIZE = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.max.text.size";
   public static final String WEBSOCKET_MAX_BINARY_MESSAGE_SIZE = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.max.binary.size";
   public static final String WEBSOCKET_MAX_TEXT_MESSAGE_BUFFER_SIZE = GATEWAY_CONFIG_FILE_PREFIX + ".websocket.max.text.buffer.size";
@@ -226,6 +229,11 @@ public class GatewayConfigImpl extends Configuration implements GatewayConfig {
   /* Websocket defaults */
   public static final boolean DEFAULT_WEBSOCKET_FEATURE_ENABLED = false;
   public static final boolean DEFAULT_HTTP2_ENABLED = false;
+  public static final boolean DEFAULT_HTTP2_CLEARTEXT_ENABLED = false;
+  /* Zero or less: use the connector idle timeout. */
+  public static final long DEFAULT_HTTP2_STREAM_IDLE_TIMEOUT = 0L;
+  /* Zero or less: use the Jetty default. */
+  public static final int DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS = 0;
   public static final int DEFAULT_WEBSOCKET_MAX_TEXT_MESSAGE_SIZE = Integer.MAX_VALUE;
   public static final int DEFAULT_WEBSOCKET_MAX_BINARY_MESSAGE_SIZE = Integer.MAX_VALUE;
   public static final int DEFAULT_WEBSOCKET_MAX_TEXT_MESSAGE_BUFFER_SIZE = 32768;
@@ -1117,6 +1125,21 @@ public class GatewayConfigImpl extends Configuration implements GatewayConfig {
   @Override
   public boolean isHttp2Enabled() {
     return getBoolean(HTTP2_ENABLED, DEFAULT_HTTP2_ENABLED);
+  }
+
+  @Override
+  public boolean isHttp2CleartextEnabled() {
+    return getBoolean(HTTP2_CLEARTEXT_ENABLED, DEFAULT_HTTP2_CLEARTEXT_ENABLED);
+  }
+
+  @Override
+  public long getHttp2StreamIdleTimeout() {
+    return getLong(HTTP2_STREAM_IDLE_TIMEOUT, DEFAULT_HTTP2_STREAM_IDLE_TIMEOUT);
+  }
+
+  @Override
+  public int getHttp2MaxConcurrentStreams() {
+    return getInt(HTTP2_MAX_CONCURRENT_STREAMS, DEFAULT_HTTP2_MAX_CONCURRENT_STREAMS);
   }
 
   @Override

@@ -44,6 +44,7 @@ import io.grpc.stub.StreamObserver;
 import org.apache.commons.io.FileUtils;
 import org.apache.knox.gateway.services.DefaultGatewayServices;
 import org.apache.knox.gateway.services.GatewayServices;
+import org.apache.knox.test.mock.MockServer;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -115,6 +116,7 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
   private final GatewayTestConfig config;
   private final Server backend;
   private boolean ldapStarted;
+  private MockServer httpBackend;
   private DefaultGatewayServices services;
   private GatewayServer gateway;
 
@@ -175,6 +177,23 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
     return gateway.getAddresses()[0].getPort();
   }
 
+  /** A plaintext h2c (prior knowledge) channel to the given gateway port, closed with this harness. */
+  ManagedChannel plaintextChannel(int port) {
+    final ManagedChannel channel = NettyChannelBuilder.forAddress("localhost", port).usePlaintext().build();
+    channels.add(channel);
+    return channel;
+  }
+
+  /** Starts a mock HTTP/1.1 backend for HTTPTEST services; set expectations on {@link #httpBackend()}. */
+  String startHttpBackend() throws Exception {
+    httpBackend = new MockServer("httptest", true);
+    return "http://localhost:" + httpBackend.getPort();
+  }
+
+  MockServer httpBackend() {
+    return httpBackend;
+  }
+
   /** A TLS (h2 via ALPN) channel to the given gateway port, closed with this harness. */
   ManagedChannel channel(int port) throws IOException {
     final ManagedChannel channel = NettyChannelBuilder.forAddress("localhost", port)
@@ -191,6 +210,9 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
       gateway.stop();
     }
     backend.shutdownNow();
+    if (httpBackend != null) {
+      httpBackend.stop();
+    }
     if (ldapStarted) {
       driver.cleanup();
     }
@@ -309,8 +331,7 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
 
   /** Plain HTTP/1.1 GET over TLS (negotiates http/1.1 via ALPN); returns the status code. */
   static int http1Get(int port, String path) throws Exception {
-    final SSLContext ssl = SSLContext.getInstance("TLS");
-    ssl.init(null, new TrustManager[] {new TrustAllManager()}, new SecureRandom());
+    final SSLContext ssl = trustAllSslContext();
     final HttpsURLConnection connection = (HttpsURLConnection) new URL("https://localhost:" + port + path).openConnection();
     connection.setSSLSocketFactory(ssl.getSocketFactory());
     connection.setHostnameVerifier((host, session) -> true);
@@ -328,6 +349,17 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
   }
 
   /* ---------------------------------------------------------------- topology fragments */
+
+  static String httpService(String url) {
+    return "<service><role>HTTPTEST</role><url>" + url + "</url></service>";
+  }
+
+  /** A trust-all TLS context for clients of the gateway's self-signed certificate. */
+  static SSLContext trustAllSslContext() throws Exception {
+    final SSLContext ssl = SSLContext.getInstance("TLS");
+    ssl.init(null, new TrustManager[] {new TrustAllManager()}, new SecureRandom());
+    return ssl;
+  }
 
   /** A GRPCTEST service; {@code grpcServices} null uses the definition's names. */
   static String grpcService(String url, String grpcServices) {
@@ -435,11 +467,17 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
   private void setupServiceDefinitions(File gatewayDir) throws IOException {
     final File servicesDir = new File(gatewayDir, "services");
     FileUtils.copyDirectory(new File(config.getGatewayServicesDir()), servicesDir);
-    final File definitionDir = new File(servicesDir, "grpctest/1.0.0");
-    assertTrue(definitionDir.mkdirs());
-    try (InputStream in = GrpcGatewayTestSupport.class.getResourceAsStream(
-        "GatewayGrpcSkeletonFuncTest/grpctest-service.xml")) {
-      FileUtils.copyInputStreamToFile(in, new File(definitionDir, "service.xml"));
+    for (String definition : new String[] {"grpctest", "httptest"}) {
+      final File definitionDir = new File(servicesDir, definition + "/1.0.0");
+      assertTrue(definitionDir.mkdirs());
+      for (String file : new String[] {"service.xml", "rewrite.xml"}) {
+        try (InputStream in = GrpcGatewayTestSupport.class.getResourceAsStream(
+            "GatewayGrpcSkeletonFuncTest/" + definition + "-" + file)) {
+          if (in != null) {
+            FileUtils.copyInputStreamToFile(in, new File(definitionDir, file));
+          }
+        }
+      }
     }
     config.setGatewayServicesDir(servicesDir.getAbsolutePath());
   }

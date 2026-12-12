@@ -548,6 +548,30 @@ public interface GatewayConfig {
    */
   boolean isHttp2Enabled();
 
+  /**
+   * Returns true if plaintext HTTP/2 (h2c, both prior knowledge and HTTP/1.1 upgrade) should be
+   * offered when SSL is disabled. Only meaningful when HTTP/2 is enabled. Intended for development
+   * and testing. Default is false.
+   * @return true if cleartext HTTP/2 is enabled
+   */
+  boolean isHttp2CleartextEnabled();
+
+  /**
+   * Returns the idle timeout in milliseconds for a single HTTP/2 stream, such as one gRPC call.
+   * A stream is only timed out while the gateway is waiting to read from or write to it, so a
+   * long-lived call whose client stays silent needs a value larger than that silence.
+   * A value of zero or less means the connector idle timeout ({@link #getGatewayIdleTimeout()}).
+   * @return the HTTP/2 stream idle timeout in milliseconds
+   */
+  long getHttp2StreamIdleTimeout();
+
+  /**
+   * Returns the maximum number of concurrent streams per HTTP/2 connection. A value of zero or
+   * less means the Jetty default.
+   * @return the maximum number of concurrent HTTP/2 streams per connection
+   */
+  int getHttp2MaxConcurrentStreams();
+
 
   /**
    * Returns true if webshell feature enabled else false.

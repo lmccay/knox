@@ -874,8 +874,14 @@ public interface GatewayMessages {
   @Message(level = MessageLevel.INFO, text = "HTTP/2 (h2 via ALPN) enabled on connector for port {0}")
   void http2EnabledOnConnector(String port);
 
-  @Message(level = MessageLevel.WARN, text = "HTTP/2 is enabled but SSL is disabled; h2 is only offered over TLS, so connector on port {0} remains HTTP/1.1 only")
+  @Message(level = MessageLevel.WARN, text = "HTTP/2 is enabled but SSL is disabled and gateway.http2.cleartext.enabled is false, so connector on port {0} remains HTTP/1.1 only")
   void http2RequiresSsl(String port);
+
+  @Message(level = MessageLevel.INFO, text = "Cleartext HTTP/2 (h2c) enabled on connector for port {0}")
+  void http2CleartextEnabledOnConnector(String port);
+
+  @Message(level = MessageLevel.WARN, text = "HTTP/2 is enabled on port {0} but none of the selected TLS cipher suites is allowed for HTTP/2 (RFC 7540 9.2); HTTP/2 clients will fail with INADEQUATE_SECURITY. Review the gateway cipher include/exclude lists.")
+  void http2NoAllowedCipherSuites(String port);
 
   @Message(level = MessageLevel.INFO, text = "Registered gRPC routes for topology {0}: {1}")
   void grpcRoutesRegistered(String topologyName, String routes);

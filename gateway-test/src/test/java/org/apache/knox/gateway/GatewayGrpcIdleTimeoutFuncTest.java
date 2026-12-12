@@ -46,13 +46,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * KNOX-3402 matrix M12 (baseline): M4 with {@code gateway.idle.timeout} set low; calls stay silent
- * for longer than the idle timeout while still active. These tests record current behavior, not
- * the desired behavior: Phase 1 must make the bidi case survive.
+ * KNOX-3402 matrix M12: M4 with a low connector idle timeout ({@code gateway.idle.timeout}, 3 s)
+ * and a longer HTTP/2 stream idle timeout ({@code gateway.http2.stream.idle.timeout}, 10 s).
+ * Long-quiet calls outlive the connector idle timeout and are bounded by the stream idle timeout.
  */
 public class GatewayGrpcIdleTimeoutFuncTest {
 
   private static final long IDLE_TIMEOUT_MILLIS = 3000;
+  private static final long STREAM_IDLE_TIMEOUT_MILLIS = 10000;
 
   private static GrpcGatewayTestSupport support;
   private static Channel hdfs;
@@ -61,6 +62,7 @@ public class GatewayGrpcIdleTimeoutFuncTest {
   public static void setupSuite() throws Exception {
     support = new GrpcGatewayTestSupport("m12.Echo");
     support.getConfig().setGatewayIdleTimeout(IDLE_TIMEOUT_MILLIS);
+    support.getConfig().setHttp2StreamIdleTimeout(STREAM_IDLE_TIMEOUT_MILLIS);
     support.writeTopology("m12", shiro(support.ldapUrl()) + acls("hdfs;*;*"), grpcService(support.backendUrl(), "m12.Echo"));
     support.startGateway();
     hdfs = basic(support.channel(support.gatewayPort()), "hdfs", "hdfs-password");
@@ -78,51 +80,85 @@ public class GatewayGrpcIdleTimeoutFuncTest {
     assertEquals(Arrays.asList("first", "second"), quietServerStream(hdfs, "m12.Echo", IDLE_TIMEOUT_MILLIS / 3));
   }
 
-  /*
-   * Baseline: a server stream survives a silent gap longer than the idle timeout. The client has
-   * half-closed, so the gateway has no read or write pending while the backend is silent.
-   */
+  /* A server stream (client half-closed, nothing pending at the gateway) survives a quiet backend. */
   @Test(timeout = TestUtils.LONG_TIMEOUT)
   public void testM12ServerStreamSurvivesQuietLongerThanIdleTimeout() {
     assertEquals(Arrays.asList("first", "second"), quietServerStream(hdfs, "m12.Echo", IDLE_TIMEOUT_MILLIS * 2));
   }
 
-  /*
-   * Baseline: a bidi stream on which neither side sends for longer than the idle timeout is cut,
-   * because the gateway has a read pending. The client sees DEADLINE_EXCEEDED even though its own
-   * deadline has not passed. Phase 1's stream idle timeout setting must make this pass.
-   */
+  /* A quiet bidi stream (read pending at the gateway) outlives the connector idle timeout. */
   @Test(timeout = TestUtils.LONG_TIMEOUT)
-  public void testM12BidiQuietLongerThanIdleTimeoutIsCut() throws Exception {
+  public void testM12BidiSurvivesQuietLongerThanConnectorIdleTimeout() throws Exception {
+    final BidiCall call = new BidiCall();
+    call.send("a");
+    assertEquals("bidi:a", call.next());
+    TimeUnit.MILLISECONDS.sleep(IDLE_TIMEOUT_MILLIS * 2);
+    call.send("b");
+    assertEquals("bidi:b", call.next());
+    call.complete();
+  }
+
+  /* The stream idle timeout still bounds a bidi stream on which neither side sends. */
+  @Test(timeout = TestUtils.LONG_TIMEOUT)
+  public void testM12BidiQuietLongerThanStreamIdleTimeoutIsCut() throws Exception {
+    final BidiCall call = new BidiCall();
+    call.send("a");
+    assertEquals("bidi:a", call.next());
+    assertTrue("bidi call was not cut by the stream idle timeout",
+        call.done.await(STREAM_IDLE_TIMEOUT_MILLIS * 2, TimeUnit.MILLISECONDS));
+    // grpc-servlet reports Jetty's idle timeout as DEADLINE_EXCEEDED (Phase 2 may map it).
+    final Status status = Status.fromThrowable(call.error.get());
+    assertEquals(Status.Code.DEADLINE_EXCEEDED, status.getCode());
+    assertTrue(status.getDescription(), status.getDescription().contains(STREAM_IDLE_TIMEOUT_MILLIS + " ms"));
+  }
+
+  private static final class BidiCall {
     final BlockingQueue<String> received = new LinkedBlockingQueue<>();
     final CountDownLatch done = new CountDownLatch(1);
     final AtomicReference<Throwable> error = new AtomicReference<>();
-    final StreamObserver<String> requests = ClientCalls.asyncBidiStreamingCall(
-        hdfs.newCall(method("m12.Echo", "Bidi", MethodDescriptor.MethodType.BIDI_STREAMING),
-            CallOptions.DEFAULT.withDeadlineAfter(TIMEOUT_SECONDS, TimeUnit.SECONDS)),
-        new StreamObserver<String>() {
-          @Override
-          public void onNext(String value) {
-            received.add(value);
-          }
+    final StreamObserver<String> requests;
 
-          @Override
-          public void onError(Throwable t) {
-            error.set(t);
-            done.countDown();
-          }
+    BidiCall() {
+      requests = ClientCalls.asyncBidiStreamingCall(
+          hdfs.newCall(method("m12.Echo", "Bidi", MethodDescriptor.MethodType.BIDI_STREAMING),
+              CallOptions.DEFAULT.withDeadlineAfter(TIMEOUT_SECONDS * 2, TimeUnit.SECONDS)),
+          new StreamObserver<String>() {
+            @Override
+            public void onNext(String value) {
+              received.add(value);
+            }
 
-          @Override
-          public void onCompleted() {
-            done.countDown();
-          }
-        });
-    requests.onNext("a");
-    assertEquals("bidi:a", received.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
-    assertTrue("bidi call was not cut by the idle timeout",
-        done.await(IDLE_TIMEOUT_MILLIS * 2, TimeUnit.MILLISECONDS));
-    final Status status = Status.fromThrowable(error.get());
-    assertEquals(Status.Code.DEADLINE_EXCEEDED, status.getCode());
-    assertTrue(status.getDescription(), status.getDescription().contains("Idle timeout"));
+            @Override
+            public void onError(Throwable t) {
+              error.set(t);
+              done.countDown();
+            }
+
+            @Override
+            public void onCompleted() {
+              done.countDown();
+            }
+          });
+    }
+
+    void send(String message) {
+      requests.onNext(message);
+    }
+
+    String next() throws InterruptedException {
+      final String value = received.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+      if (value == null && error.get() != null) {
+        throw new AssertionError("bidi call failed", error.get());
+      }
+      return value;
+    }
+
+    void complete() throws InterruptedException {
+      requests.onCompleted();
+      assertTrue("bidi call did not complete", done.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+      if (error.get() != null) {
+        throw new AssertionError("bidi call failed", error.get());
+      }
+    }
   }
 }
