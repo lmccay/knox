@@ -256,6 +256,51 @@ public class CORSFilterTest {
   }
 
   @Test
+  public void testSameOriginHttp2RequestWithoutHostIsNotACorsRequest() throws Exception {
+    // HTTP/2 has no Host header; the authority arrives as the server name and port.
+    CORSFilter filter = createFilter(Map.of("cors.alloworigin", ALLOWED_ORIGIN));
+    TestRequest request = new TestRequest("GET")
+        .header("Origin", "https://knox.example.com:8443")
+        .server("knox.example.com", 8443);
+    TestResponse response = new TestResponse();
+    TestFilterChain chain = new TestFilterChain();
+
+    filter.doFilter(request, response, chain);
+
+    Assert.assertTrue(chain.called);
+    Assert.assertNull(response.getHeader("Access-Control-Allow-Origin"));
+    Assert.assertFalse(isTaggedAsCors(request));
+  }
+
+  @Test
+  public void testCrossOriginHttp2RequestWithoutHostIsACorsRequest() throws Exception {
+    TestRequest request = new TestRequest("GET")
+        .header("Origin", ALLOWED_ORIGIN)
+        .server("knox.example.com", 8443);
+    Assert.assertTrue(isTaggedAsCors(request));
+  }
+
+  @Test
+  public void testHostHeaderTakesPrecedenceOverServerName() throws Exception {
+    // HTTP/1.1 behavior is unchanged: the Host header decides, not the server name.
+    TestRequest request = new TestRequest("GET")
+        .header("Origin", "https://knox.example.com:8443")
+        .header("Host", "proxy.example.com")
+        .server("knox.example.com", 8443);
+    Assert.assertTrue(isTaggedAsCors(request));
+  }
+
+  private static boolean isTaggedAsCors(TestRequest request) throws Exception {
+    final Object tagged = request.getAttribute("cors.isCorsRequest");
+    if (tagged != null) {
+      return (Boolean) tagged;
+    }
+    CORSFilter filter = createFilter(Map.of("cors.tagrequests", "true", "cors.alloworigin", ALLOWED_ORIGIN));
+    filter.doFilter(request, new TestResponse(), new TestFilterChain());
+    return (Boolean) request.getAttribute("cors.isCorsRequest");
+  }
+
+  @Test
   public void testRequestTagging() throws Exception {
     CORSFilter filter = createFilter(Map.of("cors.tagrequests", "true"));
 
@@ -359,6 +404,8 @@ public class CORSFilterTest {
   public static class TestRequest extends MockHttpServletRequest {
     private final Map<String, String> headers = new HashMap<>();
     private final Map<String, Object> attributes = new HashMap<>();
+    private String serverName;
+    private int serverPort = -1;
 
     public TestRequest(String method) {
       setMethod(method);
@@ -367,6 +414,22 @@ public class CORSFilterTest {
     public TestRequest header(String name, String value) {
       headers.put(name.toLowerCase(Locale.ROOT), value);
       return this;
+    }
+
+    public TestRequest server(String name, int port) {
+      serverName = name;
+      serverPort = port;
+      return this;
+    }
+
+    @Override
+    public String getServerName() {
+      return serverName;
+    }
+
+    @Override
+    public int getServerPort() {
+      return serverPort;
     }
 
     @Override

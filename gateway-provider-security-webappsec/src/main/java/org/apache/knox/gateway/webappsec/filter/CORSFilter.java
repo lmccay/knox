@@ -203,7 +203,7 @@ public class CORSFilter implements Filter {
     if (origin == null) {
       return RequestType.OTHER;
     }
-    String host = request.getHeader("Host");
+    String host = requestAuthority(request);
     if (host != null && isSameOrigin(origin, request.getScheme() + "://" + host)) {
       return RequestType.OTHER;
     }
@@ -347,6 +347,26 @@ public class CORSFilter implements Filter {
     } catch (URISyntaxException e) {
       return null;
     }
+  }
+
+  /*
+   * The requested host[:port]. HTTP/2 requests carry it in the :authority pseudo-header rather
+   * than a Host header; the container exposes it as the server name and port.
+   */
+  private static String requestAuthority(HttpServletRequest request) {
+    String host = request.getHeader("Host");
+    if (host != null) {
+      return host;
+    }
+    String serverName = request.getServerName();
+    if (serverName == null || serverName.isEmpty()) {
+      return null;
+    }
+    if (serverName.indexOf(':') >= 0 && !serverName.startsWith("[")) {
+      serverName = "[" + serverName + "]";
+    }
+    int port = request.getServerPort();
+    return port > 0 ? serverName + ":" + port : serverName;
   }
 
   private static boolean isSameOrigin(String origin, String requestOrigin) {
