@@ -20,6 +20,7 @@ package org.apache.knox.gateway.deploy;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -736,6 +737,105 @@ public class DeploymentFactoryFuncTest {
     assertThat( gateway2, hasXPath( "/gateway/resource[1]/filter[4]/class", equalTo( "org.apache.knox.gateway.dispatch.GatewayDispatchFilter" ) ) );
 
     LOG_EXIT();
+  }
+
+  /*
+   * A definition listing both federation and (unnamed) authentication policies gets exactly the
+   * topology's provider: Shiro in an authentication topology, JWT in a federation topology. The
+   * unnamed authentication policy must not contribute an arbitrary authentication provider in a
+   * federation topology. A named Anonymous policy gets Anonymous only, in both topology types (KNOX-1197).
+   */
+  @Test( timeout = LONG_TIMEOUT )
+  public void testExplicitAuthenticationAndFederationPolicies() throws Exception {
+    LOG_ENTER();
+    final GatewayTestConfig config = new GatewayTestConfig();
+    config.setXForwardedEnabled(false);
+    final File targetDir = new File( System.getProperty( "user.dir" ), "target" );
+    final File gatewayDir = new File( targetDir, "gateway-home-" + UUID.randomUUID() );
+    config.setGatewayHomeDir( gatewayDir.getAbsolutePath() );
+    final File servicesDir = new File( gatewayDir, "services" );
+    writePolicyTestDefinition( servicesDir, "AUTHPOLICYBOTH", "authpolicyboth",
+        "<policy role=\"federation\"/><policy role=\"authentication\"/>" );
+    writePolicyTestDefinition( servicesDir, "AUTHPOLICYANON", "authpolicyanon",
+        "<policy role=\"authentication\" name=\"Anonymous\"/>" );
+    config.setGatewayServicesDir( servicesDir.getAbsolutePath() );
+    assertThat( new File( config.getGatewayDeploymentDir() ).mkdirs(), is( true ) );
+
+    final DefaultGatewayServices srvcs = new DefaultGatewayServices();
+    final Map<String,String> options = new HashMap<>();
+    options.put("persist-master", "false");
+    options.put("master", "password");
+    DeploymentFactory.setGatewayServices(srvcs);
+    srvcs.init(config, options);
+
+    try {
+      final Provider shiro = new Provider();
+      shiro.setRole( "authentication" );
+      shiro.setName( "ShiroProvider" );
+      shiro.setEnabled( true );
+      final Param shiroParam = new Param();
+      shiroParam.setName( "contextConfigLocation" );
+      shiroParam.setValue( "classpath:app-context-security.xml" );
+      shiro.addParam( shiroParam );
+      final Document authentication = deployPolicyTestTopology( config, "authc-topology", shiro );
+
+      final Provider jwt = new Provider();
+      jwt.setRole( "federation" );
+      jwt.setName( "JWTProvider" );
+      jwt.setEnabled( true );
+      final Document federation = deployPolicyTestTopology( config, "federation-topology", jwt );
+
+      final String both = "/gateway/resource[pattern='/authpolicyboth/**']";
+      assertThat( authentication, hasXPath( "count(" + both + "/filter[role='federation'])", equalTo( "0" ) ) );
+      assertThat( authentication, hasXPath( "count(" + both
+          + "/filter[role='authentication'][class='org.apache.shiro.web.servlet.ShiroFilter'])", equalTo( "1" ) ) );
+      assertThat( federation, hasXPath( "count(" + both + "/filter[role='authentication'])", equalTo( "0" ) ) );
+      assertThat( federation, hasXPath( "count(" + both + "/filter[role='federation'])", equalTo( "1" ) ) );
+      assertThat( federation, hasXPath( both + "/filter[role='federation']/class",
+          equalTo( "org.apache.knox.gateway.provider.federation.jwt.filter.JWTFederationFilter" ) ) );
+
+      final String anon = "/gateway/resource[pattern='/authpolicyanon/**']";
+      for ( Document gateway : new Document[] { authentication, federation } ) {
+        assertThat( gateway, hasXPath( "count(" + anon + "/filter[role='federation'])", equalTo( "0" ) ) );
+        assertThat( gateway, hasXPath( "count(" + anon + "/filter[role='authentication'])", equalTo( "1" ) ) );
+        assertThat( gateway, hasXPath( anon + "/filter[role='authentication']/class",
+            equalTo( "org.apache.knox.gateway.filter.AnonymousAuthFilter" ) ) );
+      }
+    } finally {
+      FileUtils.deleteQuietly( gatewayDir );
+    }
+    LOG_EXIT();
+  }
+
+  private static void writePolicyTestDefinition( File servicesDir, String role, String name, String authPolicies )
+      throws IOException {
+    final String definition = "<service role=\"" + role + "\" name=\"" + name + "\" version=\"1.0.0\">"
+        + "<policies><policy role=\"webappsec\"/>" + authPolicies
+        + "<policy role=\"identity-assertion\"/><policy role=\"authorization\"/></policies>"
+        + "<routes><route path=\"/" + name + "/**\"/></routes>"
+        + "</service>";
+    FileUtils.writeStringToFile( new File( servicesDir, name + "/1.0.0/service.xml" ), definition,
+        StandardCharsets.UTF_8 );
+  }
+
+  private static Document deployPolicyTestTopology( GatewayConfig config, String name, Provider authProvider )
+      throws Exception {
+    final Topology topology = new Topology();
+    topology.setName( name );
+    topology.addProvider( authProvider );
+    final Provider asserter = new Provider();
+    asserter.setRole( "identity-assertion" );
+    asserter.setName( "Default" );
+    asserter.setEnabled( true );
+    topology.addProvider( asserter );
+    for ( String role : new String[] { "AUTHPOLICYBOTH", "AUTHPOLICYANON" } ) {
+      final Service service = new Service();
+      service.setRole( role );
+      service.addUrl( "http://localhost:50070/" );
+      topology.addService( service );
+    }
+    final EnterpriseArchive ear = DeploymentFactory.createDeployment( config, topology );
+    return XmlUtils.readXml( ear.get( "%2F/WEB-INF/gateway.xml" ).getAsset().openStream() );
   }
 
   private Node node( Node scope, String expression ) throws XPathExpressionException {

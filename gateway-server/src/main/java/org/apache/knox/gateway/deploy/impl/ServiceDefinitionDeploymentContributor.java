@@ -185,8 +185,13 @@ public class ServiceDefinitionDeploymentContributor extends ServiceDeploymentCon
       } else if ( topologyContainsProviderType(context, role) ) {
         context.contributeFilter(service, resource, role, policyBinding.getName(), buildParams(policyBinding.getParams(), resource));
       }
-      /* handle the case where topology has federation provider but service defines Anonymous authentication see KNOX-1197 */
-      else if ("authentication".equalsIgnoreCase(role) && topologyContainsProviderType(context, "federation")) {
+      /* Handle the case where topology has federation provider but service defines a named authentication
+       * policy such as Anonymous, see KNOX-1197. An unnamed authentication policy means "the topology's
+       * authentication provider", and a federation topology has none, so it contributes nothing, just as
+       * an unmatched federation policy does in an authentication topology. Without a name, a provider
+       * would otherwise be picked arbitrarily from all authentication contributors. */
+      else if ("authentication".equalsIgnoreCase(role) && policyBinding.getName() != null
+          && topologyContainsProviderType(context, "federation")) {
         context.contributeFilter(service, resource, role, policyBinding.getName(), buildParams(policyBinding.getParams(), resource));
       }
     }
