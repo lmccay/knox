@@ -29,6 +29,11 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.knox.gateway.audit.api.AuditService;
+import org.apache.knox.gateway.audit.api.AuditServiceFactory;
+import org.apache.knox.gateway.audit.api.CorrelationService;
+import org.apache.knox.gateway.audit.api.CorrelationServiceFactory;
+import org.apache.knox.gateway.filter.AbstractGatewayFilter;
 import org.apache.knox.gateway.grpc.GrpcConstants;
 import org.apache.knox.gateway.i18n.messages.MessagesFactory;
 import org.apache.knox.gateway.security.SubjectUtils;
@@ -36,9 +41,13 @@ import org.apache.knox.gateway.security.SubjectUtils;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -54,6 +63,11 @@ public class GrpcDispatchFilter implements Filter {
   static final String IDENTITY_HEADER_PARAM = "grpc.identity.header";
   static final String FORWARD_AUTHORIZATION_PARAM = "grpc.forward.authorization";
   static final String DEFAULT_IDENTITY_HEADER = "x-knox-effective-user";
+  /** Internal header linking the call to its {@link GrpcCallAudit}; removed before forwarding. */
+  static final String CALL_ID_HEADER = "x-knox-grpc-call-id";
+
+  private static final AuditService AUDIT_SERVICE = AuditServiceFactory.getAuditService();
+  private static final CorrelationService CORRELATION_SERVICE = CorrelationServiceFactory.getCorrelationService();
 
   private static final long CHANNEL_SHUTDOWN_SECONDS = 5;
 
@@ -63,6 +77,7 @@ public class GrpcDispatchFilter implements Filter {
   private Set<String> removedHeaders;
   private ManagedChannel channel;
   private ServletAdapter adapter;
+  private final Map<String, GrpcCallAudit> calls = new ConcurrentHashMap<>();
 
   @Override
   public void init(FilterConfig filterConfig) throws ServletException {
@@ -80,7 +95,7 @@ public class GrpcDispatchFilter implements Filter {
 
     channel = createChannel(backendUrl);
     adapter = new ServletServerBuilder()
-        .fallbackHandlerRegistry(new ProxyHandlerRegistry(channel))
+        .fallbackHandlerRegistry(new ProxyHandlerRegistry(channel, this::callFor))
         .methodNameResolver(this::resolveMethodName)
         .buildServletAdapter();
     LOG.dispatchInitialized(backendUrl, routePrefix);
@@ -140,10 +155,40 @@ public class GrpcDispatchFilter implements Filter {
       httpResponse.sendError(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE);
       return;
     }
-    // Read the asserted identity here: gRPC handlers run on other threads, where the Subject
-    // established by the provider chain is not available.
+    // Read the asserted identity, audit and correlation contexts here: gRPC handlers run on other
+    // threads, where the Subject and contexts established by the provider chain are not available.
     final String identity = SubjectUtils.getCurrentEffectivePrincipalName();
-    adapter.doPost(new GrpcIdentityRequestWrapper(httpRequest, identityHeader, identity, removedHeaders), httpResponse);
+    final String callId = UUID.randomUUID().toString();
+    final GrpcCallAudit call = new GrpcCallAudit(
+        (String) httpRequest.getAttribute(AbstractGatewayFilter.SOURCE_REQUEST_CONTEXT_URL_ATTRIBUTE_NAME),
+        AUDIT_SERVICE.getContext(), CORRELATION_SERVICE.getContext(), () -> calls.remove(callId));
+    calls.put(callId, call);
+
+    final Map<String, String> added = new HashMap<>();
+    added.put(identityHeader, identity);
+    added.put(CALL_ID_HEADER, callId);
+    // The outcome is known only when the call ends; GrpcCallLifecycleListener audits it then.
+    httpRequest.setAttribute(AbstractGatewayFilter.AUDIT_DEFERRED_ATTRIBUTE_NAME, Boolean.TRUE);
+    boolean tracked = false;
+    try {
+      adapter.doPost(new GrpcIdentityRequestWrapper(httpRequest, added, removedHeaders), httpResponse);
+      if (httpRequest.isAsyncStarted()) {
+        httpRequest.getAsyncContext().addListener(new GrpcCallLifecycleListener(call));
+        tracked = true;
+      }
+    } finally {
+      if (!tracked) {
+        // Rejected before the call started: the gateway audits the response as usual.
+        httpRequest.removeAttribute(AbstractGatewayFilter.AUDIT_DEFERRED_ATTRIBUTE_NAME);
+        call.discard();
+      }
+    }
+  }
+
+  /** The call with the given id, or {@link GrpcCallAudit#UNTRACKED} if it is unknown. */
+  private GrpcCallAudit callFor(String callId) {
+    final GrpcCallAudit call = callId == null ? null : calls.get(callId);
+    return call == null ? GrpcCallAudit.UNTRACKED : call;
   }
 
   @Override

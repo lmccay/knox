@@ -26,22 +26,16 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * Applies the gateway's header policy to a gRPC request at the point where the servlet adapter
- * turns its headers into gRPC metadata for the backend call:
- * <ul>
- *   <li>removes connection-level and transport-owned headers, and headers configured not to
- *       reach the backend (client credentials, any client-supplied identity header);</li>
- *   <li>adds the identity asserted by the provider chain;</li>
- *   <li>reports every header name in lower case. The adapter copies header names into metadata
- *       verbatim and HTTP/2 requires lower-case names, but headers added by wrappers earlier in the
- *       provider chain (for example {@code X-Forwarded-For}) are mixed case.</li>
- * </ul>
- * Only header methods are overridden. The adapter reads the body and writes the response with
- * non-blocking I/O through this wrapper, so the stream methods must stay those of the wrapped
- * request.
+ * Applies the header policy to a gRPC request before the servlet adapter turns its headers into
+ * call metadata. Removes connection-level headers and the configured headers, and replaces any
+ * client-supplied copy of an added header (identity, internal call id) with the gateway's value.
+ *
+ * <p>Only header methods are overridden: the request streams must reach the adapter untouched for
+ * non-blocking I/O to work.</p>
  */
 class GrpcIdentityRequestWrapper extends HttpServletRequestWrapper {
 
@@ -50,34 +44,31 @@ class GrpcIdentityRequestWrapper extends HttpServletRequestWrapper {
       "host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade",
       "te", "content-length", "content-type", "user-agent")));
 
-  private final String identityHeader;
-  private final String identity;
+  private final Map<String, String> added;
   private final Set<String> removed;
 
   /**
    * @param request the request from the provider chain
-   * @param identityHeader lower-case name of the header carrying the asserted identity
-   * @param identity the asserted identity, or null if there is none
+   * @param addedHeaders lower-case header names and the values the gateway sets for them; a null
+   *                     value removes the header without adding one
    * @param removedHeaders lower-case names of additional headers to remove
    */
-  GrpcIdentityRequestWrapper(HttpServletRequest request, String identityHeader, String identity,
+  GrpcIdentityRequestWrapper(HttpServletRequest request, Map<String, String> addedHeaders,
                              Set<String> removedHeaders) {
     super(request);
-    this.identityHeader = identityHeader;
-    this.identity = identity;
+    this.added = addedHeaders;
     this.removed = removedHeaders;
   }
 
   private boolean isRemoved(String lowerCaseName) {
-    return NON_FORWARDED_HEADERS.contains(lowerCaseName) || removed.contains(lowerCaseName)
-        || lowerCaseName.equals(identityHeader);
+    return NON_FORWARDED_HEADERS.contains(lowerCaseName) || removed.contains(lowerCaseName);
   }
 
   @Override
   public String getHeader(String name) {
     final String lower = name.toLowerCase(Locale.ROOT);
-    if (lower.equals(identityHeader)) {
-      return identity;
+    if (added.containsKey(lower)) {
+      return added.get(lower);
     }
     return isRemoved(lower) ? null : super.getHeader(name);
   }
@@ -85,8 +76,9 @@ class GrpcIdentityRequestWrapper extends HttpServletRequestWrapper {
   @Override
   public Enumeration<String> getHeaders(String name) {
     final String lower = name.toLowerCase(Locale.ROOT);
-    if (lower.equals(identityHeader)) {
-      return identity == null ? Collections.emptyEnumeration() : Collections.enumeration(Collections.singletonList(identity));
+    if (added.containsKey(lower)) {
+      final String value = added.get(lower);
+      return value == null ? Collections.emptyEnumeration() : Collections.enumeration(Collections.singletonList(value));
     }
     return isRemoved(lower) ? Collections.emptyEnumeration() : super.getHeaders(name);
   }
@@ -97,13 +89,15 @@ class GrpcIdentityRequestWrapper extends HttpServletRequestWrapper {
     final Enumeration<String> original = super.getHeaderNames();
     while (original != null && original.hasMoreElements()) {
       final String lower = original.nextElement().toLowerCase(Locale.ROOT);
-      if (!isRemoved(lower)) {
+      if (!isRemoved(lower) && !added.containsKey(lower)) {
         names.add(lower);
       }
     }
-    if (identity != null) {
-      names.add(identityHeader);
-    }
+    added.forEach((name, value) -> {
+      if (value != null) {
+        names.add(name);
+      }
+    });
     return Collections.enumeration(names);
   }
 }

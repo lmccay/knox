@@ -27,6 +27,9 @@ import io.grpc.MethodDescriptor;
 import io.grpc.ServerCall;
 import io.grpc.ServerCallHandler;
 import io.grpc.Status;
+import org.apache.knox.gateway.i18n.messages.MessagesFactory;
+
+import java.util.function.Function;
 
 /**
  * Proxies one gRPC call to the backend: messages, half-close and cancellation flow from the client
@@ -35,122 +38,150 @@ import io.grpc.Status;
  */
 final class ProxyCallHandler implements ServerCallHandler<byte[], byte[]> {
 
+  private static final GrpcDispatchMessages LOG = MessagesFactory.get(GrpcDispatchMessages.class);
+  private static final Metadata.Key<String> CALL_ID_KEY =
+      Metadata.Key.of(GrpcDispatchFilter.CALL_ID_HEADER, Metadata.ASCII_STRING_MARSHALLER);
+
   private final Channel backend;
   private final MethodDescriptor<byte[], byte[]> method;
+  private final Function<String, GrpcCallAudit> calls;
 
-  ProxyCallHandler(Channel backend, MethodDescriptor<byte[], byte[]> method) {
+  ProxyCallHandler(Channel backend, MethodDescriptor<byte[], byte[]> method, Function<String, GrpcCallAudit> calls) {
     this.backend = backend;
     this.method = method;
+    this.calls = calls;
   }
 
   @Override
   public ServerCall.Listener<byte[]> startCall(ServerCall<byte[], byte[]> serverCall, Metadata headers) {
     // Header policy (what reaches the backend) is applied by GrpcIdentityRequestWrapper before
-    // the servlet adapter builds this metadata.
+    // the servlet adapter builds this metadata; only the internal call id is left to remove.
+    final GrpcCallAudit call = calls.apply(headers.get(CALL_ID_KEY));
+    headers.removeAll(CALL_ID_KEY);
     CallOptions options = CallOptions.DEFAULT;
     final Deadline deadline = Context.current().getDeadline();
     if (deadline != null) {
       options = options.withDeadline(deadline);
     }
     final ClientCall<byte[], byte[]> clientCall = backend.newCall(method, options);
-    final CallProxy proxy = new CallProxy(serverCall, clientCall);
-    clientCall.start(proxy.backendListener, headers);
-    serverCall.request(1);
-    clientCall.request(1);
+    final CallProxy proxy = new CallProxy(serverCall, clientCall, call, method.getFullMethodName());
+    proxy.run(() -> {
+      LOG.proxyCallStarted(method.getFullMethodName());
+      clientCall.start(proxy.backendListener, headers);
+      serverCall.request(1);
+      clientCall.request(1);
+    });
     return proxy.clientListener;
   }
 
-  /* Joins the client-facing ServerCall and the backend ClientCall. A single lock serializes all
-   * use of both calls, since the two listeners are invoked on different threads. */
+  /*
+   * Joins the client-facing ServerCall and the backend ClientCall. A single lock serializes all
+   * use of both calls, since the two listeners are invoked on different threads. Every callback
+   * runs in the request's correlation context, so its log lines carry the request id.
+   */
   private static final class CallProxy {
     private final Object lock = new Object();
     private final ServerCall<byte[], byte[]> serverCall;
     private final ClientCall<byte[], byte[]> clientCall;
+    private final GrpcCallAudit call;
+    private final String methodName;
     private boolean needToRequestFromClient;
     private boolean needToRequestFromBackend;
 
-    CallProxy(ServerCall<byte[], byte[]> serverCall, ClientCall<byte[], byte[]> clientCall) {
+    CallProxy(ServerCall<byte[], byte[]> serverCall, ClientCall<byte[], byte[]> clientCall,
+              GrpcCallAudit call, String methodName) {
       this.serverCall = serverCall;
       this.clientCall = clientCall;
+      this.call = call;
+      this.methodName = methodName;
+    }
+
+    void run(Runnable task) {
+      call.runInContext(() -> {
+        synchronized (lock) {
+          task.run();
+        }
+      });
     }
 
     final ServerCall.Listener<byte[]> clientListener = new ServerCall.Listener<byte[]>() {
       @Override
       public void onMessage(byte[] message) {
-        synchronized (lock) {
+        run(() -> {
           clientCall.sendMessage(message);
           if (clientCall.isReady()) {
             serverCall.request(1);
           } else {
             needToRequestFromClient = true;
           }
-        }
+        });
       }
 
       @Override
       public void onHalfClose() {
-        synchronized (lock) {
-          clientCall.halfClose();
-        }
+        run(clientCall::halfClose);
       }
 
       @Override
       public void onCancel() {
-        synchronized (lock) {
+        run(() -> {
+          call.recordStatus(Status.CANCELLED.withDescription("Client cancelled the call"));
+          LOG.proxyCallCancelledByClient(methodName);
           clientCall.cancel("Client cancelled the call", null);
-        }
+        });
       }
 
       @Override
       public void onReady() {
-        synchronized (lock) {
+        run(() -> {
           if (needToRequestFromBackend) {
             needToRequestFromBackend = false;
             clientCall.request(1);
           }
-        }
+        });
       }
     };
 
     final ClientCall.Listener<byte[]> backendListener = new ClientCall.Listener<byte[]>() {
       @Override
       public void onHeaders(Metadata headers) {
-        synchronized (lock) {
-          serverCall.sendHeaders(headers);
-        }
+        run(() -> serverCall.sendHeaders(headers));
       }
 
       @Override
       public void onMessage(byte[] message) {
-        synchronized (lock) {
+        run(() -> {
           serverCall.sendMessage(message);
           if (serverCall.isReady()) {
             clientCall.request(1);
           } else {
             needToRequestFromBackend = true;
           }
-        }
+        });
       }
 
       @Override
       public void onClose(Status status, Metadata trailers) {
-        synchronized (lock) {
+        run(() -> {
+          // Recorded before closing: closing completes the async exchange, which audits the call.
+          call.recordStatus(status);
+          LOG.proxyCallClosed(methodName, status.getCode().name());
           try {
             serverCall.close(status, trailers);
           } catch (IllegalStateException e) {
             // The client side already completed (for example it cancelled); nothing left to send.
           }
-        }
+        });
       }
 
       @Override
       public void onReady() {
-        synchronized (lock) {
+        run(() -> {
           if (needToRequestFromClient) {
             needToRequestFromClient = false;
             serverCall.request(1);
           }
-        }
+        });
       }
     };
   }

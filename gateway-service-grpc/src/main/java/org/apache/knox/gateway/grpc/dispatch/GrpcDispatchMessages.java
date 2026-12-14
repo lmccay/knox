@@ -34,6 +34,15 @@ public interface GrpcDispatchMessages {
   @Message(level = MessageLevel.WARN, text = "Rejecting non-gRPC request to gRPC service: content type {0}")
   void rejectingNonGrpcRequest(String contentType);
 
+  @Message(level = MessageLevel.DEBUG, text = "Proxying gRPC call {0}")
+  void proxyCallStarted(String method);
+
+  @Message(level = MessageLevel.DEBUG, text = "gRPC call {0} closed with status {1}")
+  void proxyCallClosed(String method, String code);
+
+  @Message(level = MessageLevel.DEBUG, text = "gRPC call {0} cancelled by the client")
+  void proxyCallCancelledByClient(String method);
+
   @Message(level = MessageLevel.WARN, text = "Interrupted while shutting down the gRPC backend channel for {0}")
   void channelShutdownInterrupted(String backend);
 }

@@ -22,6 +22,8 @@ import io.grpc.HandlerRegistry;
 import io.grpc.MethodDescriptor;
 import io.grpc.ServerMethodDefinition;
 
+import java.util.function.Function;
+
 /**
  * Answers every method lookup with a pass-through handler that forwards the call to the backend
  * channel, so any method of any gRPC service routed to this dispatch is proxied.
@@ -29,9 +31,15 @@ import io.grpc.ServerMethodDefinition;
 class ProxyHandlerRegistry extends HandlerRegistry {
 
   private final Channel backend;
+  private final Function<String, GrpcCallAudit> calls;
 
-  ProxyHandlerRegistry(Channel backend) {
+  /**
+   * @param backend the backend channel
+   * @param calls looks up the {@link GrpcCallAudit} for a call id
+   */
+  ProxyHandlerRegistry(Channel backend, Function<String, GrpcCallAudit> calls) {
     this.backend = backend;
+    this.calls = calls;
   }
 
   @Override
@@ -43,6 +51,6 @@ class ProxyHandlerRegistry extends HandlerRegistry {
         .setRequestMarshaller(ByteMarshaller.INSTANCE)
         .setResponseMarshaller(ByteMarshaller.INSTANCE)
         .build();
-    return ServerMethodDefinition.create(method, new ProxyCallHandler(backend, method));
+    return ServerMethodDefinition.create(method, new ProxyCallHandler(backend, method, calls));
   }
 }
