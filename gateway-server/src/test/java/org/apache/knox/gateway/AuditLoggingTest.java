@@ -173,6 +173,45 @@ public class AuditLoggingTest {
   }
 
   /*
+   * A filter that went async and deferred its audit: only the request-start record is written.
+   * Async without the deferral attribute, or the attribute without async, keeps the final record.
+   */
+  @Test
+  public void testDeferredAuditSkipsFinalRecordOnlyWhenAsync() throws Exception {
+    assertThat( accessRecordsFor( true, Boolean.TRUE ), is( 1 ) );
+    assertThat( CollectAppender.queue.iterator().next().getContextData().getValue( AuditConstants.MDC_OUTCOME_KEY ),
+        is( ActionOutcome.UNAVAILABLE ) );
+    assertThat( accessRecordsFor( true, null ), is( 2 ) );
+    assertThat( accessRecordsFor( false, Boolean.TRUE ), is( 2 ) );
+  }
+
+  private int accessRecordsFor( boolean asyncStarted, Boolean deferred ) throws Exception {
+    CollectAppender.queue.clear();
+    FilterConfig config = EasyMock.createNiceMock( FilterConfig.class );
+    HttpServletRequest request = EasyMock.createNiceMock( HttpServletRequest.class );
+    ServletContext context = EasyMock.createNiceMock( ServletContext.class );
+    GatewayConfig gatewayConfig = EasyMock.createNiceMock( GatewayConfig.class );
+    EasyMock.expect( request.getMethod() ).andReturn( "POST" ).anyTimes();
+    EasyMock.expect( request.getPathInfo() ).andReturn( PATH ).anyTimes();
+    EasyMock.expect( request.getContextPath() ).andReturn( CONTEXT_PATH ).anyTimes();
+    EasyMock.expect( request.getServletContext() ).andReturn( context ).anyTimes();
+    EasyMock.expect( request.isAsyncStarted() ).andReturn( asyncStarted ).anyTimes();
+    EasyMock.expect( request.getAttribute( AbstractGatewayFilter.AUDIT_DEFERRED_ATTRIBUTE_NAME ) )
+        .andReturn( deferred ).anyTimes();
+    EasyMock.expect( context.getAttribute( GatewayConfig.GATEWAY_CONFIG_ATTRIBUTE ) ).andReturn( gatewayConfig ).anyTimes();
+    EasyMock.expect( gatewayConfig.getHeaderNameForRemoteAddress() ).andReturn( "Custom-Forwarded-For" ).anyTimes();
+    HttpServletResponse response = EasyMock.createNiceMock( HttpServletResponse.class );
+    FilterChain chain = EasyMock.createNiceMock( FilterChain.class );
+    EasyMock.replay( config, request, context, gatewayConfig, response, chain );
+
+    GatewayFilter gateway = new GatewayFilter();
+    gateway.init( config );
+    gateway.doFilter( request, response, chain );
+    gateway.destroy();
+    return CollectAppender.queue.size();
+  }
+
+  /*
    * One NoOp filter in chain. Single audit event with same with specified request URI is expected:
    *
    * action=access request_type=uri outcome=unavailable

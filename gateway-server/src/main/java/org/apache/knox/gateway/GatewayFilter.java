@@ -267,6 +267,10 @@ public class GatewayFilter implements Filter {
   }
 
   private void auditLog(ServletRequest servletRequest, ServletResponse servletResponse) {
+    if (isAuditDeferred(servletRequest)) {
+      // The filter that started async processing writes the final record when the exchange ends.
+      return;
+    }
     final int status = ((HttpServletResponse) servletResponse).getStatus();
     final String requestUri, actionOutcome;
     if (HttpServletResponse.SC_SERVICE_UNAVAILABLE == status) {
@@ -277,6 +281,11 @@ public class GatewayFilter implements Filter {
       actionOutcome = ActionOutcome.SUCCESS;
     }
     auditor.audit(Action.ACCESS, requestUri, ResourceType.URI, actionOutcome, RES.responseStatus(status));
+  }
+
+  private static boolean isAuditDeferred(ServletRequest servletRequest) {
+    return servletRequest.isAsyncStarted()
+        && Boolean.TRUE.equals(servletRequest.getAttribute(AbstractGatewayFilter.AUDIT_DEFERRED_ATTRIBUTE_NAME));
   }
 
   private void addCacheHeaders(HttpServletResponse httpResponse) {

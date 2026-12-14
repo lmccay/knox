@@ -38,6 +38,13 @@ public abstract class AbstractGatewayFilter implements Filter {
   public static final String SOURCE_REQUEST_CONTEXT_URL_ATTRIBUTE_NAME = "sourceRequestContextUrl";
   public static final String TARGET_SERVICE_ROLE = "targetServiceRole";
   public static final String DEFAULT_TOPOLOGY_FORWARD_ATTRIBUTE_NAME = "defaultTopologyForward";
+  /**
+   * Request attribute set to {@link Boolean#TRUE} by a filter that completes the request
+   * asynchronously and writes its own final ACCESS audit record when the exchange ends. When the
+   * request is async-started and carries this attribute, the gateway skips the final record it would
+   * otherwise write when the filter chain returns, since the outcome is not yet known then.
+   */
+  public static final String AUDIT_DEFERRED_ATTRIBUTE_NAME = "knox.audit.deferred";
   //  public static final String RESPONSE_STREAMER_ATTRIBUTE_NAME = "responseStreamer";
   private static final GatewaySpiMessages LOG = MessagesFactory.get( GatewaySpiMessages.class );
 
