@@ -79,6 +79,8 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
   private boolean sslEnabled;
   private boolean httpClientTwoWaySslEnabled;
   private String truststoreType = "jks";
+  private String httpClientTruststorePath;
+  private String httpClientTruststoreType;
   private String keystoreType = "jks";
   private String databaseSslTruststoreType = "JKS";
 
@@ -467,12 +469,20 @@ public class GatewayTestConfig extends Configuration implements GatewayConfig {
 
   @Override
   public String getHttpClientTruststorePath() {
-    return null;
+    return httpClientTruststorePath;
+  }
+
+  public void setHttpClientTruststorePath(String httpClientTruststorePath) {
+    this.httpClientTruststorePath = httpClientTruststorePath;
   }
 
   @Override
   public String getHttpClientTruststoreType() {
-    return null;
+    return httpClientTruststoreType;
+  }
+
+  public void setHttpClientTruststoreType(String httpClientTruststoreType) {
+    this.httpClientTruststoreType = httpClientTruststoreType;
   }
 
   @Override

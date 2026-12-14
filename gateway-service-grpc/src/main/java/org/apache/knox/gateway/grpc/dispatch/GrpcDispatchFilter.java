@@ -18,7 +18,6 @@
 package org.apache.knox.gateway.grpc.dispatch;
 
 import io.grpc.ManagedChannel;
-import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import io.grpc.servlet.jakarta.ServletAdapter;
 import io.grpc.servlet.jakarta.ServletServerBuilder;
 import jakarta.servlet.Filter;
@@ -39,8 +38,6 @@ import org.apache.knox.gateway.i18n.messages.MessagesFactory;
 import org.apache.knox.gateway.security.SubjectUtils;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -48,6 +45,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -65,11 +65,16 @@ public class GrpcDispatchFilter implements Filter {
   static final String DEFAULT_IDENTITY_HEADER = "x-knox-effective-user";
   /** Internal header linking the call to its {@link GrpcCallAudit}; removed before forwarding. */
   static final String CALL_ID_HEADER = "x-knox-grpc-call-id";
+  /** Topology qualifier header (D3); used by the gateway for routing, never forwarded. */
+  static final String TOPOLOGY_HEADER = "x-knox-topology";
+  static final String EXECUTOR_THREADS_PARAM = "grpc.executor.threads";
+  static final int DEFAULT_EXECUTOR_THREADS = Math.max(4, 2 * Runtime.getRuntime().availableProcessors());
 
   private static final AuditService AUDIT_SERVICE = AuditServiceFactory.getAuditService();
   private static final CorrelationService CORRELATION_SERVICE = CorrelationServiceFactory.getCorrelationService();
 
   private static final long CHANNEL_SHUTDOWN_SECONDS = 5;
+  private static final int MAX_EXECUTOR_THREADS = 1024;
 
   private String backendUrl;
   private String routePrefix;
@@ -77,6 +82,7 @@ public class GrpcDispatchFilter implements Filter {
   private Set<String> removedHeaders;
   private ManagedChannel channel;
   private ServletAdapter adapter;
+  private ThreadPoolExecutor executor;
   private final Map<String, GrpcCallAudit> calls = new ConcurrentHashMap<>();
 
   @Override
@@ -89,43 +95,26 @@ public class GrpcDispatchFilter implements Filter {
 
     removedHeaders = new HashSet<>();
     removedHeaders.add("cookie");
+    removedHeaders.add(TOPOLOGY_HEADER);
     if (!Boolean.parseBoolean(filterConfig.getInitParameter(FORWARD_AUTHORIZATION_PARAM))) {
       removedHeaders.add("authorization");
     }
 
-    channel = createChannel(backendUrl);
+    executor = createExecutor(filterConfig);
+    try {
+      channel = GrpcChannelFactory.create(filterConfig, backendUrl, executor);
+    } catch (ServletException e) {
+      LOG.invalidBackendConfiguration(backendUrl, e);
+      executor.shutdownNow();
+      throw e;
+    }
     adapter = new ServletServerBuilder()
         .fallbackHandlerRegistry(new ProxyHandlerRegistry(channel, this::callFor))
         .methodNameResolver(this::resolveMethodName)
+        .maxInboundMessageSize(GrpcChannelFactory.maxInboundMessageSize(filterConfig))
+        .executor(executor)
         .buildServletAdapter();
     LOG.dispatchInitialized(backendUrl, routePrefix);
-  }
-
-  /*
-   * Plaintext for grpc:// and http://, TLS with the JVM default trust for grpcs:// and https://.
-   * Gateway truststore and two-way TLS support come in a later phase.
-   */
-  private static ManagedChannel createChannel(String url) throws ServletException {
-    if (url == null) {
-      throw new ServletException("No gRPC backend URL configured; set the service <url> in the topology");
-    }
-    final URI uri;
-    try {
-      uri = new URI(url);
-    } catch (URISyntaxException e) {
-      LOG.invalidBackendUrl(url, e);
-      throw new ServletException("Invalid gRPC backend URL: " + url, e);
-    }
-    final String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-    final boolean tls = "grpcs".equals(scheme) || "https".equals(scheme);
-    if (!tls && !"grpc".equals(scheme) && !"http".equals(scheme) || uri.getHost() == null || uri.getPort() < 0) {
-      throw new ServletException("gRPC backend URL must be grpc[s]://host:port or http[s]://host:port: " + url);
-    }
-    final NettyChannelBuilder builder = NettyChannelBuilder.forAddress(uri.getHost(), uri.getPort());
-    if (!tls) {
-      builder.usePlaintext();
-    }
-    return builder.build();
   }
 
   /*
@@ -191,6 +180,29 @@ public class GrpcDispatchFilter implements Filter {
     return call == null ? GrpcCallAudit.UNTRACKED : call;
   }
 
+  /*
+   * One bounded pool per service runs the adapter's and the backend channel's callbacks. The
+   * callbacks only move messages between the two calls and never block, so a fixed number of
+   * threads serves any number of calls; work queues when all threads are busy.
+   */
+  private ThreadPoolExecutor createExecutor(FilterConfig filterConfig) throws ServletException {
+    final long configured = GrpcChannelFactory.longParam(filterConfig, EXECUTOR_THREADS_PARAM);
+    if (configured > MAX_EXECUTOR_THREADS) {
+      throw new ServletException(EXECUTOR_THREADS_PARAM + " is too large: " + configured);
+    }
+    final int threads = configured > 0 ? (int) configured : DEFAULT_EXECUTOR_THREADS;
+    final String namePrefix = "knox-grpc" + (routePrefix == null ? "" : routePrefix.replace('/', '-')) + "-";
+    final AtomicInteger count = new AtomicInteger();
+    final ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 60L, TimeUnit.SECONDS,
+        new LinkedBlockingQueue<>(), runnable -> {
+          final Thread thread = new Thread(runnable, namePrefix + count.incrementAndGet());
+          thread.setDaemon(true);
+          return thread;
+        });
+    pool.allowCoreThreadTimeOut(true);
+    return pool;
+  }
+
   @Override
   public void destroy() {
     if (adapter != null) {
@@ -207,6 +219,9 @@ public class GrpcDispatchFilter implements Filter {
         channel.shutdownNow();
         Thread.currentThread().interrupt();
       }
+    }
+    if (executor != null) {
+      executor.shutdown();
     }
   }
 }

@@ -28,8 +28,8 @@ public interface GrpcDispatchMessages {
   @Message(level = MessageLevel.INFO, text = "gRPC dispatch to backend {0} (route prefix {1}) initialized")
   void dispatchInitialized(String backend, String routePrefix);
 
-  @Message(level = MessageLevel.ERROR, text = "Invalid gRPC backend URL {0}: {1}")
-  void invalidBackendUrl(String url, @StackTrace(level = MessageLevel.DEBUG) Exception e);
+  @Message(level = MessageLevel.ERROR, text = "Invalid gRPC dispatch configuration for backend {0}: {1}")
+  void invalidBackendConfiguration(String url, @StackTrace(level = MessageLevel.DEBUG) Exception e);
 
   @Message(level = MessageLevel.WARN, text = "Rejecting non-gRPC request to gRPC service: content type {0}")
   void rejectingNonGrpcRequest(String contentType);

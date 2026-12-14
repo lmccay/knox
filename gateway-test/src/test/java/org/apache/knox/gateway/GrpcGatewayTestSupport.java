@@ -68,6 +68,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -76,6 +77,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -368,6 +370,16 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
     return "<service><role>GRPCTEST</role><url>" + url + "</url>" + param + "</service>";
   }
 
+  /** A GRPCTEST service with additional service params, given as name/value pairs. */
+  static String grpcService(String url, String grpcServices, String... params) {
+    final StringBuilder extra = new StringBuilder();
+    for (int i = 0; i + 1 < params.length; i += 2) {
+      extra.append("<param><name>").append(params[i]).append("</name><value>").append(params[i + 1])
+          .append("</value></param>");
+    }
+    return grpcService(url, grpcServices).replace("</service>", extra + "</service>");
+  }
+
   static String anonymous() {
     return "<provider><role>authentication</role><name>Anonymous</name><enabled>true</enabled></provider>"
         + defaultIdentityAssertion();
@@ -423,7 +435,7 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
         .build();
   }
 
-  private static ServerServiceDefinition echoService(String service) {
+  static ServerServiceDefinition echoService(String service) {
     final ServerServiceDefinition definition = ServerServiceDefinition.builder(service)
         .addMethod(method(service, "Unary", MethodDescriptor.MethodType.UNARY),
             ServerCalls.asyncUnaryCall((request, responses) -> {
@@ -456,6 +468,14 @@ final class GrpcGatewayTestSupport implements AutoCloseable {
                 responses.onNext("second");
                 responses.onCompleted();
               }, Long.parseLong(request), TimeUnit.MILLISECONDS);
+            }))
+        .addMethod(method(service, "Headers", MethodDescriptor.MethodType.UNARY),
+            ServerCalls.asyncUnaryCall((request, responses) -> {
+              // The metadata keys the backend received, sorted, without transport-owned ones.
+              responses.onNext(new TreeSet<>(HEADERS.get().keys()).stream()
+                  .filter(key -> !key.startsWith("grpc-") && !"user-agent".equals(key) && !"content-type".equals(key))
+                  .collect(Collectors.joining(",")));
+              responses.onCompleted();
             }))
         .addMethod(method(service, "Fail", MethodDescriptor.MethodType.UNARY),
             ServerCalls.asyncUnaryCall((request, responses) ->

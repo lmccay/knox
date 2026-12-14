@@ -199,6 +199,9 @@ public class GatewayGrpcAuditFuncTest {
           .map(event -> Log4jCorrelationContext.of(event).getRequestId() + " " + event.getMessage().getFormattedMessage())
           .collect(Collectors.toList());
       assertTrue("no proxy log lines for " + methodName, messages.size() >= 2);
+      assertTrue("proxy callbacks not on the service's executor", proxyEvents.stream()
+          .filter(event -> event.getMessage().getFormattedMessage().contains(methodName))
+          .allMatch(event -> event.getThreadName().startsWith("knox-grpc-grpctest-")));
       assertTrue(messages.toString(), messages.stream().allMatch(message -> message.startsWith(requestId + " ")));
     }
   }
