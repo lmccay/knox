@@ -122,7 +122,7 @@ public class GrpcDispatchFilter implements Filter {
    * attribute. Requests that addressed /{gateway}/{topology}{prefix}/package.Service/Method directly
    * have no attribute, so fall back to the path info after the route prefix.
    */
-  private String resolveMethodName(HttpServletRequest request) {
+  String resolveMethodName(HttpServletRequest request) {
     final Object method = request.getAttribute(GrpcConstants.METHOD_ATTRIBUTE);
     if (method instanceof String) {
       return (String) method;
