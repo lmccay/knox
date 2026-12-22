@@ -21,6 +21,8 @@ import org.junit.Test;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Map;
+
 public class TokenMetadataTest {
 
   @Test
@@ -42,5 +44,42 @@ public class TokenMetadataTest {
     final TokenMetadata metadata = new TokenMetadata();
     metadata.add(TokenMetadata.THIRD_PARTY_APP, "not-a-boolean");
     assertFalse("Boolean.parseBoolean should return false for invalid strings", metadata.isThirdPartyApp());
+  }
+
+  @Test
+  public void testIsOneTimeUseDefault() {
+    assertFalse("Tokens should remain reusable unless explicitly marked single-use",
+        new TokenMetadata().isOneTimeUse());
+  }
+
+  @Test
+  public void testSetOneTimeUse() {
+    final TokenMetadata metadata = new TokenMetadata();
+    metadata.setOneTimeUse(true);
+    assertTrue(metadata.isOneTimeUse());
+    metadata.setOneTimeUse(false);
+    assertFalse(metadata.isOneTimeUse());
+  }
+
+  @Test
+  public void testOneTimeUseSurvivesJsonRoundTrip() {
+    final TokenMetadata metadata = new TokenMetadata("alice", "magic link");
+    metadata.setOneTimeUse(true);
+
+    final TokenMetadata restored = TokenMetadata.fromJSON(metadata.toJSON());
+
+    assertTrue("One-time-use must survive persistence, or a consumed link could be replayed",
+        restored.isOneTimeUse());
+  }
+
+  @Test
+  public void testOneTimeUseIsNotCustomMetadata() {
+    final TokenMetadata metadata = new TokenMetadata("alice");
+    metadata.setOneTimeUse(true);
+
+    final Map<String, String> customMetadata = metadata.getCustomMetadataMap();
+
+    assertFalse("oneTimeUse is a known field and must not leak through the custom metadata map",
+        customMetadata.containsKey(TokenMetadata.ONE_TIME_USE));
   }
 }

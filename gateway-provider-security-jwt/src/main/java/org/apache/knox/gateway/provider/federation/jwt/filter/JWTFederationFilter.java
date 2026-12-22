@@ -28,6 +28,7 @@ import org.apache.knox.gateway.services.knoxidf.delegation.DelegationPolicyServi
 import org.apache.knox.gateway.services.knoxidf.delegation.PolicyCheckRequest;
 import org.apache.knox.gateway.services.knoxidf.delegation.PolicyDecision;
 import org.apache.knox.gateway.services.knoxidf.trustedoidcissuer.TrustedOidcIssuerService;
+import org.apache.knox.gateway.services.security.token.TokenMetadata;
 import org.apache.knox.gateway.services.security.token.TokenUtils;
 import org.apache.knox.gateway.services.security.token.UnknownTokenException;
 import org.apache.knox.gateway.services.security.token.impl.JWT;
@@ -375,7 +376,19 @@ public class JWTFederationFilter extends AbstractJWTFilter {
         }
         if (validateToken((HttpServletRequest) request, (HttpServletResponse) response, chain, tokenId, passcode)) {
           try {
-            final Subject subject = createSubjectFromTokenIdentifier(tokenId);
+            // A one-time-use token has already been consumed by validateToken, so its metadata
+            // is no longer in the state service. Use the copy captured during validation.
+            final TokenMetadata validatedMetadata = (TokenMetadata) request.getAttribute(VALIDATED_TOKEN_METADATA_ATTR);
+            final Subject subject = validatedMetadata == null
+                ? createSubjectFromTokenIdentifier(tokenId)
+                : createSubjectFromTokenIdentifier(tokenId, validatedMetadata);
+            if (subject == null) {
+              // No identity could be derived, so there is nothing to authenticate as.
+              // Proceeding would run the rest of the chain with a null Subject.
+              log.missingTokenPasscode();
+              ((HttpServletResponse) response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+              return;
+            }
             request.setAttribute(KnoxIDFConstants.TOKEN_ID_ATTRIBUTE, tokenId);
             continueWithEstablishedSecurityContext(subject, (HttpServletRequest) request, (HttpServletResponse) response, chain);
           } catch (UnknownTokenException e) {
@@ -531,9 +544,12 @@ public class JWTFederationFilter extends AbstractJWTFilter {
         return WireToken.grantArtifact(grantFlow.getLeft(), grantFlow.getRight());
       }
 
+      // if this appears to be a JWT token then attempt to use it as such
+      // otherwise assume it is a passcode token - same determination that is
+      // made for an Authorization Bearer token above
       final String queryParamToken = request.getParameter(this.paramName);
       if (queryParamToken != null) {
-        return WireToken.callerCredential(TokenType.JWT, queryParamToken);
+        return WireToken.callerCredential(isJWT(queryParamToken) ? TokenType.JWT : TokenType.Passcode, queryParamToken);
       }
 
       return null;

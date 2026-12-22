@@ -97,6 +97,16 @@ public abstract class AbstractJWTFilter implements Filter {
   public static final String TOKEN_STATE_SERVICE_DISABLED_ERROR = "Error in token provider config: passcode use with knox.token.exp.server-managed set to false.";
 
   /**
+   * Request attribute carrying the {@link TokenMetadata} that was read while validating a
+   * one-time-use token. Consuming such a token removes its state, so the metadata cannot be
+   * re-read afterwards -- but the authenticated identity is derived from it. Subclasses must
+   * prefer this attribute over a fresh lookup when building the Subject.
+   *
+   * @see #createSubjectFromTokenIdentifier(String, TokenMetadata)
+   */
+  public static final String VALIDATED_TOKEN_METADATA_ATTR = "knox.validated.token.metadata";
+
+  /**
    * If specified, this configuration property refers to a value which the issuer of a received
    * token must match. Otherwise, the default value "KNOXSSO" is used
    */
@@ -546,7 +556,21 @@ public abstract class AbstractJWTFilter implements Filter {
   }
 
   public Subject createSubjectFromTokenIdentifier(final String tokenId) throws UnknownTokenException {
-    TokenMetadata metadata = getTokenMetadata(tokenId);
+    return createSubjectFromTokenIdentifier(tokenId, getTokenMetadata(tokenId));
+  }
+
+  /**
+   * Build a Subject from a token id using metadata that has already been read.
+   *
+   * <p>Callers that redeem a one-time-use token must use this overload, passing the metadata
+   * captured before the token was consumed. Looking it up again would return null, because
+   * consuming the token removed its state -- which would in turn yield a null Subject.
+   *
+   * @param tokenId  the token id
+   * @param metadata metadata read for this token, or null if none is available
+   * @return the Subject, or null if there was no metadata to derive an identity from
+   */
+  public Subject createSubjectFromTokenIdentifier(final String tokenId, final TokenMetadata metadata) {
     if (metadata != null) {
       // using tokenID and passcode as CLIENT_ID and CLIENT_SECRET will
       // result in a metadata item called "type". If the value is set
@@ -890,6 +914,21 @@ public abstract class AbstractJWTFilter implements Filter {
             if (isTokenEnabled(tokenMetadata)) {
               if (isIdleTimeoutLimitNotExceeded(tokenMetadata)) {
                 if (hasSignatureBeenVerified(passcodeVerificationCacheKey(tokenId, passcode)) || validatePasscode(tokenId, passcode)) {
+                  if (tokenMetadata != null && tokenMetadata.isOneTimeUse()) {
+                    // The identity is derived from this metadata downstream, but consuming the
+                    // token removes it from the state service - so publish it for the caller
+                    // before the record goes away.
+                    request.setAttribute(VALIDATED_TOKEN_METADATA_ATTR, tokenMetadata);
+                    if (!consumeOneTimeUseToken(tokenId, passcode)) {
+                      // Either this passcode was already redeemed or a concurrent request won
+                      // the race to claim it. Both are replays of a single-use credential.
+                      log.wrongPasscodeToken(tokenId);
+                      handleValidationError(request, response, HttpServletResponse.SC_UNAUTHORIZED, "Invalid passcode");
+                      return false;
+                    }
+                    // No point recording last-used-at against a token that no longer exists.
+                    return true;
+                  }
                   markLastUsedAt(tokenId, tokenMetadata);
                   return true;
                 } else {
@@ -927,6 +966,30 @@ public abstract class AbstractJWTFilter implements Filter {
     }
 
     return false;
+  }
+
+  /**
+   * Atomically claim a single-use token, so that exactly one of N concurrent
+   * redemptions of the same passcode succeeds.
+   *
+   * <p>The claim is delegated to {@link TokenStateService#consumeToken(String)},
+   * whose implementations use a removal that only one caller can win (a
+   * {@code ConcurrentHashMap} removal, or a primary-key {@code DELETE}). Once the
+   * token is gone, a replay of the same passcode fails the preceding expiration
+   * check with {@link UnknownTokenException} instead of reaching here again.
+   *
+   * @param tokenId  the id of the token being redeemed
+   * @param passcode the raw passcode, needed to evict its verification record
+   * @return true if this caller claimed the token
+   */
+  private boolean consumeOneTimeUseToken(final String tokenId, final String passcode) {
+    final boolean consumed = tokenStateService.consumeToken(tokenId);
+    if (consumed) {
+      // Leaving the record behind would let a replay short-circuit straight past
+      // passcode verification on the next request.
+      removeSignatureVerificationRecord(passcodeVerificationCacheKey(tokenId, passcode));
+    }
+    return consumed;
   }
 
   private boolean validatePasscode(String tokenId, String passcode) throws UnknownTokenException {

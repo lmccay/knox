@@ -528,5 +528,18 @@
             <groupId>org.apache.knox</groupId>
             <artifactId>gateway-service-knoxidf</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.apache.knox</groupId>
+            <artifactId>gateway-service-passwordless</artifactId>
+        </dependency>
+        <!--
+          Optional SMTP transport for passwordless notifications. Pulls in Jakarta Mail and
+          Eclipse Angus Mail, distributed under the EPL-2.0 option of their dual license
+          (ASF Category B - binary only; see LICENSE and NOTICE).
+        -->
+        <dependency>
+            <groupId>org.apache.knox</groupId>
+            <artifactId>gateway-provider-notification-smtp</artifactId>
+        </dependency>
     </dependencies>
 </project>

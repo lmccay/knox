@@ -3,3 +3,16 @@ Copyright 2012-2026 The Apache Software Foundation
 
 This product includes software developed by
 The Apache Software Foundation (http://www.apache.org/).
+
+This product optionally bundles Jakarta Mail and Eclipse Angus Mail, used by the
+SMTP notification provider for passwordless authentication. Both are produced and
+maintained by the Eclipse Foundation and are distributed here under the Eclipse
+Public License, v. 2.0 (see LICENSE). Jakarta Mail is a trademark of the Eclipse
+Foundation.
+
+  Jakarta Mail        https://projects.eclipse.org/projects/ee4j.mail
+  Eclipse Angus Mail  https://projects.eclipse.org/projects/ee4j.angus
+
+Eclipse Angus Mail additionally contains GraalVM native-image configuration made
+available under the Eclipse Distribution License, v. 1.0 (BSD-3-Clause),
+available at http://www.eclipse.org/org/documents/edl-v10.php.

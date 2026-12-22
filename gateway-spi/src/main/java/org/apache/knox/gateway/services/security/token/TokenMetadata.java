@@ -40,7 +40,9 @@ public class TokenMetadata {
   public static final String LAST_USED_AT = "lastUsedAt";
   public static final String TYPE = "type";
   public static final String THIRD_PARTY_APP = "thirdPartyApp";
-  private static final List<String> KNOWN_MD_NAMES = Arrays.asList(USER_NAME, COMMENT, ENABLED, PASSCODE, CREATED_BY, LAST_USED_AT, TYPE, THIRD_PARTY_APP);
+  public static final String ONE_TIME_USE = "oneTimeUse";
+  private static final List<String> KNOWN_MD_NAMES = Arrays.asList(USER_NAME, COMMENT, ENABLED, PASSCODE, CREATED_BY, LAST_USED_AT, TYPE, THIRD_PARTY_APP,
+      ONE_TIME_USE);
 
   private final Map<String, String> metadataMap = new HashMap<>();
 
@@ -142,6 +144,23 @@ public class TokenMetadata {
   public boolean isThirdPartyApp() {
     final String thirdPartyApp = getMetadata(THIRD_PARTY_APP);
     return thirdPartyApp == null || Boolean.parseBoolean(thirdPartyApp);
+  }
+
+  public void setOneTimeUse(boolean oneTimeUse) {
+    saveMetadata(ONE_TIME_USE, String.valueOf(oneTimeUse));
+  }
+
+  /**
+   * Whether this token may only be redeemed once. One-time-use tokens are
+   * atomically consumed upon successful validation, so a second presentation of
+   * the same credential is rejected. Defaults to false, so existing tokens keep
+   * their reusable semantics.
+   *
+   * @return true if the token is single-use
+   */
+  @JsonIgnore
+  public boolean isOneTimeUse() {
+    return Boolean.parseBoolean(getMetadata(ONE_TIME_USE));
   }
 
   public void markKnoxSsoCookie() {
